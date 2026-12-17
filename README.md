@@ -176,6 +176,30 @@ such as Battery Notes, reconnect by themselves. Two names change from 1.x:
 the lock entity is named after the device ("Front Door" rather than "Front
 Door Lock"), and the battery sensor is named "Battery" and is diagnostic.
 
+## Quality
+
+This integration is maintained to a **Platinum-equivalent** standard on the
+Home Assistant [integration quality scale](https://contributors.home-assistant.io/core/quality-scale/).
+Custom integrations aren't given an official tier, so this is a self-assessment:
+every rule that applies to a cloud-push lock integration is followed, from
+Bronze through Platinum, including:
+
+- **Platinum:** fully async Kevo client, Home Assistant's own web session
+  injected into it, and strict typing (`mypy --strict`).
+- **Gold:** devices, diagnostics, reconfiguration, stale and newly listed
+  devices handled automatically, translated errors, entity categories and
+  device classes, and user documentation.
+- **Silver:** re-authentication, entities unavailable while the cloud
+  connection is down (logged once), clean unloading, and over 95% test
+  coverage.
+- **Bronze:** UI setup with tested config flow, unique IDs, entity naming and
+  runtime data.
+
+Rules that don't apply are skipped, for example discovery (Kevo is cloud only)
+and service actions (the integration adds none). Every change goes through a
+pull request with automated tests on the oldest supported and the newest
+Home Assistant release (betas included), hassfest and Marketplace validation.
+
 ## Credits
 
 Based on [dcmeglio/home-assistant-kevo](https://github.com/dcmeglio/home-assistant-kevo).
