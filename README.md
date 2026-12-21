@@ -212,6 +212,8 @@ Dominick Meglio (MIT); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 ```bash
 python3.14 -m venv .venv && . .venv/bin/activate
 pip install -r requirements_test.txt
+# Apply Home Assistant's own package constraints, as CI does
+pip install -r requirements_test.txt -c "$(python -c 'import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).with_name("package_constraints.txt"))')"
 ruff check . && ruff format --check .
 mypy --strict --ignore-missing-imports custom_components/kevo_plus
 pytest
