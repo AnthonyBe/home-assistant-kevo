@@ -5,6 +5,7 @@ reaches a shell. Usage: python scripts/check_pr.py
 """
 
 import os
+from pathlib import Path
 import re
 import sys
 
@@ -13,11 +14,17 @@ SECTIONS = (
     "Description",
     "Type of change",
     "Changes made",
+    "Home Assistant quality scale and standards",
     "Testing",
     "Breaking changes",
     "Related issues",
     "Checklist",
 )
+CHECKLISTS = ("Home Assistant quality scale and standards", "Checklist")
+# Only this list can be skipped as a whole, when no integration code changed.
+SKIPPABLE = "Home Assistant quality scale and standards"
+TEMPLATE = Path(__file__).parents[1] / ".github" / "pull_request_template.md"
+BOX = re.compile(r"^\s*[-*] \[[ xX]\] \S", re.MULTILINE)
 FENCE = re.compile(r"^```[^\n]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
 UNTICKED = re.compile(r"^\s*[-*] \[ \] (?!N/A: *\S)(.+)$", re.MULTILINE)
 
@@ -59,10 +66,17 @@ def find_problems(title: str, body: str) -> list[str]:
         block.strip() for block in FENCE.findall(testing)
     ):
         problems.append("Testing needs real output in a code block")
-    problems += [
-        f"Checklist item not ticked or marked 'N/A: reason': {item}"
-        for item in UNTICKED.findall(sections.get("Checklist", ""))
-    ]
+    template = split_sections(TEMPLATE.read_text("utf-8"))
+    for name in CHECKLISTS:
+        text = sections.get(name, "")
+        if not text or (name == SKIPPABLE and re.match(r"N/A: *\S", text)):
+            continue
+        if len(BOX.findall(text)) < len(BOX.findall(template[name])):
+            problems.append(f"'{name}' has fewer items than the template")
+        problems += [
+            f"'{name}' item not ticked or marked 'N/A: reason': {item}"
+            for item in UNTICKED.findall(text)
+        ]
     return problems
 
 

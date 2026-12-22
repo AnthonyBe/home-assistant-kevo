@@ -7,6 +7,8 @@ Follow [CONTRIBUTING.md](CONTRIBUTING.md) for every change. In addition:
 - Run `python scripts/check.py` and paste its real output. Never write or edit
   results by hand, and say plainly what you did not test.
 - Tick a checklist item only if you did it in this change.
+- Before asking for a merge, have a new sub-agent review the full diff. Give it
+  the diff and `CONTRIBUTING.md`, not your own reasoning.
 - Comment `@coderabbitai review` when you open a pull request and after each
   round of fixes.
 - Check the current Home Assistant developer docs and

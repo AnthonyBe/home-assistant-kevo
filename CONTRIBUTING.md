@@ -11,8 +11,10 @@ This integration is kept at a Platinum-equivalent standard (see
 4. **Update `CHANGELOG.md`** under `## Unreleased`, written for users.
 5. **Run the checks** (below) until everything says `PASS`.
 6. **Open a pull request** and complete every section of the template.
-7. **Get a review.** Comment `@coderabbitai review`, then again after each
-   round of fixes. Fix or answer every finding.
+7. **Get two reviews.** First, a new sub-agent that did not write the change
+   (or another person). Then comment `@coderabbitai review`, and again after
+   each round of fixes. Fix or answer every finding, then tick the review
+   items. The "PR description" check stays red until you do.
 8. **Squash and merge** once all checks pass.
 
 ## Run the checks
@@ -42,13 +44,14 @@ It ends with a summary to paste into the pull request's Testing section.
 | Strict typing | `scripts/check.py`: `mypy --strict` |
 | Tests pass, coverage at least 95% | `scripts/check.py`: pytest |
 | No warnings from our code, and no deprecated or blocking use reported by Home Assistant | pytest: `filterwarnings`, `tests/conftest.py`, `tests/test_deprecations.py` |
+| Home Assistant web session, `runtime_data`, native sensor properties, no network libraries in entities | pytest: `tests/test_standards.py` |
 | Same version in the manifest, `pyproject.toml` and changelog | `scripts/check.py` |
 | Works on the oldest supported and newest Home Assistant, betas included | CI: both test jobs, on every push and weekly |
 | Valid manifest, translations and Marketplace metadata | CI: Hassfest and Marketplace jobs |
 | Complete pull request title and description | CI: `scripts/check_pr.py` |
-| Everything CI can't prove | The template's checklist, and review |
+| Everything CI can't prove | The template's checklists, and both reviews |
 
-If a machine can check something, add it to a script instead of the
+If a machine can check something, add it to a script or test as well as the
 checklist. Never lower a threshold or skip a test to make a check pass.
 
 ## Pull requests are the commit history
@@ -62,8 +65,10 @@ message. Write them for someone reading `git log` in two years.
 - **Description:** the problem first, then what changed for the user.
 - **Changes made:** one bullet per change, naming the file or function and why.
 - **Testing:** real output only, plus what was not tested.
+- **Quality scale and standards:** confirms the change follows Home Assistant's
+  rules. If no integration code changed, replace the list with `N/A: reason`.
 - **Checklist:** tick an item only if you did it. If it doesn't apply, leave it
-  unticked and write `N/A: reason`.
+  unticked and write `N/A: reason`. Don't delete items.
 
 ## Breaking changes
 

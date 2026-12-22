@@ -27,6 +27,22 @@ See CONTRIBUTING.md for the full standard.
 
 <!-- One bullet per change: name the file or function, what changed and why. -->
 
+## Home Assistant quality scale and standards
+
+<!--
+Tick each item, or mark it: - [ ] N/A: reason
+If no integration code changed, replace the whole list with: N/A: reason
+-->
+
+- [ ] Verified against the [Home Assistant developer docs](https://developers.home-assistant.io/), blog and [quality scale rules](https://contributors.home-assistant.io/core/quality-scale/), with no deprecated APIs
+- [ ] Entities read state pushed to the Kevo client, and make no network calls to report it
+- [ ] Sensors use native properties (`native_value`, `native_unit_of_measurement`)
+- [ ] The web session comes from Home Assistant's helpers (no direct `aiohttp.ClientSession()`)
+- [ ] Runtime state lives in `entry.runtime_data` (no `hass.data`)
+- [ ] User-facing text and errors are translated
+- [ ] Sensitive fields are redacted in diagnostics and never logged
+- [ ] Unique IDs, entity IDs and stored config entry data are unchanged, or the break is described below
+
 ## Testing
 
 <!-- Paste the real output of `python scripts/check.py`, plus any live test on Home Assistant. Say what was NOT tested. -->
@@ -44,11 +60,13 @@ See CONTRIBUTING.md for the full standard.
 
 ## Checklist
 
-<!-- Only things CI can't prove. Tick each one, or mark it: - [ ] N/A: reason -->
+<!-- Tick each item once you have done it, or mark it: - [ ] N/A: reason -->
 
-- [ ] Checked against the [quality scale rules](https://contributors.home-assistant.io/core/quality-scale/) and developer blog that apply to this change
-- [ ] A new or changed test fails without this change
-- [ ] Unique IDs, entity IDs and stored config entry data are unchanged, or the break is described above
-- [ ] New sensitive data is redacted in diagnostics and never logged
-- [ ] README, translations and `CHANGELOG.md` (under Unreleased) match the new behaviour
-- [ ] No credentials, tokens or personal data in the code, tests or output above
+- [ ] `CHANGELOG.md` is updated under Unreleased, and the README and translations match the change
+- [ ] I added tests that fail without this change
+- [ ] New and existing tests pass locally, with no new warnings
+- [ ] Code that is hard to understand has comments explaining why
+- [ ] A new sub-agent that did not write the change reviewed it, and every finding is fixed or answered
+- [ ] CodeRabbit reviewed the latest code, and every finding is fixed or answered
+- [ ] Changes this depends on are merged and published
+- [ ] No tokens, passwords or personal data in the code, tests or output above
