@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from contextlib import ExitStack
+import logging
+import re
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -18,6 +20,22 @@ USER_ID = "user-123"
 DEVICE_ID = "8f14e45f-ceea-467f-a0f6-6f1d3c4b5a69"
 FRONT = "lock-front"
 BACK = "lock-back"
+
+# How Home Assistant's logs blame an integration for deprecated or blocking use.
+HA_REPORT = re.compile(r"(Detected |The deprecated ).*kevo_plus", re.DOTALL)
+
+
+@pytest.fixture(autouse=True)
+def fail_on_ha_report(caplog: pytest.LogCaptureFixture) -> Generator[None]:
+    """Fail a test when Home Assistant reports a problem with the integration."""
+    yield
+    reports = [
+        record.getMessage()
+        for phase in ("setup", "call")
+        for record in caplog.get_records(phase)
+        if record.levelno >= logging.WARNING and HA_REPORT.search(record.getMessage())
+    ]
+    assert reports == []
 
 
 def make_locks() -> list[KevoLock]:
