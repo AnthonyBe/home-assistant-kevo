@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Deselecting a lock removes its device with `async_remove_device`. The call
+  used before is deprecated and stops working in Home Assistant 2027.8; until
+  then it logged a warning.
+
+### Changed
+- Tests fail if Home Assistant reports deprecated or blocking use by this
+  integration.
+
 ## 2.1.0
 
 ### Added
