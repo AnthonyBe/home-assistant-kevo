@@ -9,6 +9,7 @@ import re
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
+from homeassistant import block_async_io
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -31,11 +32,23 @@ def fail_on_ha_report(caplog: pytest.LogCaptureFixture) -> Generator[None]:
     yield
     reports = [
         record.getMessage()
-        for phase in ("setup", "call")
+        for phase in ("setup", "call", "teardown")
         for record in caplog.get_records(phase)
         if record.levelno >= logging.WARNING and HA_REPORT.search(record.getMessage())
     ]
     assert reports == []
+
+
+@pytest.fixture(autouse=True)
+def detect_blocking_calls(
+    request: pytest.FixtureRequest, disable_block_async_io: None
+) -> None:
+    """Turn on Home Assistant's blocking call detection, as a real start does.
+
+    The test harness leaves it off, but its fixture undoes it after each test.
+    """
+    if "hass" in request.fixturenames:
+        block_async_io.enable()
 
 
 def make_locks() -> list[KevoLock]:
