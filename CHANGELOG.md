@@ -10,6 +10,9 @@
 ### Changed
 - Tests fail if Home Assistant reports deprecated or blocking use by this
   integration.
+- Development: added `CONTRIBUTING.md`, a pull request template, one command
+  that runs every check (`scripts/check.py`), a 95% coverage minimum, and a
+  check that pull request descriptions are complete.
 
 ## 2.1.0
 

@@ -152,7 +152,7 @@ property-decorators = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"scripts/**" = ["INP001"]
+"scripts/**" = ["INP001", "T201"]
 "tests/**" = [
     "D",
     "SLF001",

@@ -1,0 +1,82 @@
+# Contributing
+
+This integration is kept at a Platinum-equivalent standard (see
+[Quality](README.md#quality)). This page is how each change stays there.
+
+## The steps
+
+1. **Branch** from `master`: `fix/...`, `feat/...`, `docs/...`, `ci/...`.
+2. **Change one thing.** Unrelated fixes get their own pull request.
+3. **Test it.** A fix needs a test that fails without it.
+4. **Update `CHANGELOG.md`** under `## Unreleased`, written for users.
+5. **Run the checks** (below) until everything says `PASS`.
+6. **Open a pull request** and complete every section of the template.
+7. **Get a review.** Comment `@coderabbitai review`, then again after each
+   round of fixes. Fix or answer every finding.
+8. **Squash and merge** once all checks pass.
+
+## Run the checks
+
+Set up once:
+
+```bash
+python3.14 -m venv .venv && . .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements_test.txt
+# Apply Home Assistant's own package constraints, as CI does
+pip install -r requirements_test.txt -c "$(python -c 'import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).with_name("package_constraints.txt"))')"
+```
+
+Then, before every push:
+
+```bash
+python scripts/check.py
+```
+
+It ends with a summary to paste into the pull request's Testing section.
+
+## What is checked, and by what
+
+| Standard | Enforced by |
+| --- | --- |
+| Lint and formatting | `scripts/check.py`: Ruff |
+| Strict typing | `scripts/check.py`: `mypy --strict` |
+| Tests pass, coverage at least 95% | `scripts/check.py`: pytest |
+| No warnings from our code, and no deprecated or blocking use reported by Home Assistant | pytest: `filterwarnings`, `tests/conftest.py`, `tests/test_deprecations.py` |
+| Same version in the manifest, `pyproject.toml` and changelog | `scripts/check.py` |
+| Works on the oldest supported and newest Home Assistant, betas included | CI: both test jobs, on every push and weekly |
+| Valid manifest, translations and Marketplace metadata | CI: Hassfest and Marketplace jobs |
+| Complete pull request title and description | CI: `scripts/check_pr.py` |
+| Everything CI can't prove | The template's checklist, and review |
+
+If a machine can check something, add it to a script instead of the
+checklist. Never lower a threshold or skip a test to make a check pass.
+
+## Pull requests are the commit history
+
+Pull requests are squash merged, so the title and description become the commit
+message. Write them for someone reading `git log` in two years.
+
+- **Title:** `type: summary`, where type is `feat`, `fix`, `refactor`, `perf`,
+  `test`, `docs`, `ci`, `chore` or `release`. Add `!` for a breaking change
+  (`feat!: ...`).
+- **Description:** the problem first, then what changed for the user.
+- **Changes made:** one bullet per change, naming the file or function and why.
+- **Testing:** real output only, plus what was not tested.
+- **Checklist:** tick an item only if you did it. If it doesn't apply, leave it
+  unticked and write `N/A: reason`.
+
+## Breaking changes
+
+Don't change unique IDs, entity IDs, stored config entry data or the minimum
+Home Assistant version without agreeing it first. When it is agreed, describe
+who is affected and what they must do, in both the pull request and changelog.
+
+## Releases
+
+1. Open a `release: x.y.z` pull request that sets the version in
+   `manifest.json` and `pyproject.toml`, and renames `## Unreleased` in
+   `CHANGELOG.md` to `## x.y.z`.
+2. Merge it, then publish a GitHub release tagged `x.y.z` from `master`, using
+   that changelog section as the notes.
+3. Update through the Marketplace on a real system. Confirm the integration
+   loads and the log is clean.
