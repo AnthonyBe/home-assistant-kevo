@@ -58,7 +58,7 @@ def run(command: list[str]) -> tuple[bool, str]:
     print(result.stdout, flush=True)
     lines = [line.strip("= ") for line in result.stdout.splitlines() if line.strip()]
     detail = lines[-1] if lines else "no output"
-    if total := re.search(r"^TOTAL.*?(\d+)%$", result.stdout, re.MULTILINE):
+    if total := re.search(r"^TOTAL.*?([\d.]+)%$", result.stdout, re.MULTILINE):
         detail += f", {total.group(1)}% coverage (minimum {MIN_COVERAGE}%)"
     return result.returncode == 0, detail
 

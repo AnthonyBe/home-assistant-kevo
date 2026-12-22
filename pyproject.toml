@@ -160,6 +160,10 @@ property-decorators = [
     "S101",
 ]
 
+[tool.coverage.report]
+# Whole percentages would round 94.5% up to the 95% minimum.
+precision = 2
+
 [tool.pytest.ini_options]
 # The respx plugin imports httpx before Home Assistant can alias it to httpx2.
 addopts = "-p no:respx"

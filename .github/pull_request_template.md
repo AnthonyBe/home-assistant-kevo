@@ -1,6 +1,6 @@
 <!--
 Title: `type: summary`, e.g. `fix: keep push updates after a reconnect`.
-Types: feat, fix, refactor, perf, test, docs, ci, chore, release.
+Types: feat, fix, refactor, perf, test, docs, ci, chore, release, revert.
 
 PRs are squash merged, so this title and description become the commit
 message on master. Keep every heading; delete the comments. The
@@ -30,7 +30,8 @@ See CONTRIBUTING.md for the full standard.
 ## Home Assistant quality scale and standards
 
 <!--
-Tick each item, or mark it: - [ ] N/A: reason
+Tick each item. If one doesn't apply, leave it unticked and add "N/A: reason"
+to the end of it. Don't reword or delete items.
 If no integration code changed, replace the whole list with: N/A: reason
 -->
 
@@ -60,7 +61,10 @@ If no integration code changed, replace the whole list with: N/A: reason
 
 ## Checklist
 
-<!-- Tick each item once you have done it, or mark it: - [ ] N/A: reason -->
+<!--
+Tick each item once you have done it. If one doesn't apply, leave it unticked
+and add "N/A: reason" to the end of it. Don't reword or delete items.
+-->
 
 - [ ] `CHANGELOG.md` is updated under Unreleased, and the README and translations match the change
 - [ ] I added tests that fail without this change
