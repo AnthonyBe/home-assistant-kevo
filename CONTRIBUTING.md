@@ -53,8 +53,8 @@ It ends with a summary to paste into the pull request's Testing section.
 | Complete pull request title and description | CI: `scripts/check_pr.py` |
 | Everything CI can't prove | The template's checklists, and both reviews |
 
-The "PR description" check uses the script and template from the pull request
-itself, so review any change to those two files with extra care.
+The "PR description" check uses the workflow, script and template from the pull
+request itself, so review any change to those three files with extra care.
 
 If a machine can check something, add it to a script or test as well as the
 checklist. Never lower a threshold or skip a test to make a check pass.
