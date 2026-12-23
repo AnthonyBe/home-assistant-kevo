@@ -14,7 +14,8 @@ This integration is kept at a Platinum-equivalent standard (see
 7. **Get two reviews.** First, a new sub-agent that did not write the change
    (or another person). Then comment `@coderabbitai review`, and again after
    each round of fixes. Fix or answer every finding, then tick the review
-   items. The "PR description" check stays red until you do.
+   items. The "PR description" check stays red until they are ticked, but it
+   can't tell whether the reviews happened: confirm that before merging.
 8. **Squash and merge** once all checks pass.
 
 ## Run the checks
@@ -51,6 +52,9 @@ It ends with a summary to paste into the pull request's Testing section.
 | Valid manifest, translations and Marketplace metadata | CI: Hassfest and Marketplace jobs |
 | Complete pull request title and description | CI: `scripts/check_pr.py` |
 | Everything CI can't prove | The template's checklists, and both reviews |
+
+The "PR description" check uses the script and template from the pull request
+itself, so review any change to those two files with extra care.
 
 If a machine can check something, add it to a script or test as well as the
 checklist. Never lower a threshold or skip a test to make a check pass.

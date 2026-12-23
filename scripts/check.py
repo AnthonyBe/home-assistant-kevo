@@ -1,4 +1,6 @@
-"""Run every local check that CI runs and print a summary to paste into a PR.
+"""Run the local checks and print a summary to paste into a PR.
+
+CI also runs Hassfest, the Marketplace checks and the newest Home Assistant.
 
 Usage: python scripts/check.py
 """
