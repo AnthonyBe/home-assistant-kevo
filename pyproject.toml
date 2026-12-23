@@ -152,13 +152,17 @@ property-decorators = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"scripts/**" = ["INP001"]
+"scripts/**" = ["INP001", "T201"]
 "tests/**" = [
     "D",
     "SLF001",
     "PLR2004",
     "S101",
 ]
+
+[tool.coverage.report]
+# Whole percentages would round 94.5% up to the 95% minimum.
+precision = 2
 
 [tool.pytest.ini_options]
 # The respx plugin imports httpx before Home Assistant can alias it to httpx2.

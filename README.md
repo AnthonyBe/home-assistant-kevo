@@ -209,17 +209,6 @@ Dominick Meglio (MIT); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 <!-- ha-marketplace:exclude-start -->
 ## Development
 
-```bash
-python3.14 -m venv .venv && . .venv/bin/activate
-pip install -r requirements_test.txt
-# Apply Home Assistant's own package constraints, as CI does
-pip install -r requirements_test.txt -c "$(python -c 'import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).with_name("package_constraints.txt"))')"
-ruff check . && ruff format --check .
-mypy --strict --ignore-missing-imports custom_components/kevo_plus
-pytest
-```
-
-Tests use the official `pytest-homeassistant` package pinned to the oldest
-supported Home Assistant release; CI also runs them against the newest release
-including betas.
+See [CONTRIBUTING.md](https://github.com/AnthonyBe/home-assistant-kevo/blob/master/CONTRIBUTING.md)
+for the set-up, the checks and the standard every change must meet.
 <!-- ha-marketplace:exclude-end -->
