@@ -217,8 +217,8 @@ async def test_403_refreshes_token_then_succeeds() -> None:
     assert kwargs["headers"]["Authorization"] == "Bearer access2"
 
 
-async def test_403_twice_is_auth_error() -> None:
-    """Still forbidden after a refresh means credentials are bad."""
+async def test_403_after_a_refresh_is_not_an_auth_error() -> None:
+    """The refresh worked, so the password is fine: nothing to ask the user."""
     client, _ = await logged_in(
         nonce(),
         FakeResponse(403),
@@ -226,7 +226,7 @@ async def test_403_twice_is_auth_error() -> None:
         nonce(),
         FakeResponse(403),
     )
-    with pytest.raises(KevoAuthError):
+    with pytest.raises(KevoPermissionError):
         await client.unlock("a")
 
 
@@ -797,6 +797,10 @@ async def test_request_errors_are_sanitised() -> None:
         ({"access_token": "a2", "expires_in": 3600}, "refresh"),
         ({"access_token": "a2", "expires_in": 3600, "refresh_token": "r2"}, "r2"),
         (
+            {"access_token": "a2", "expires_in": 3600, "refresh_token": None},
+            "refresh",
+        ),
+        (
             {"access_token": "a2", "expires_in": 3600, "id_token": jwt("user-1")},
             "refresh",
         ),
@@ -1136,10 +1140,11 @@ async def test_signing_in_again_to_a_different_account_is_rejected() -> None:
 
 
 @pytest.mark.parametrize("step", [0, 2, 3])
-async def test_redirect_without_an_address(step: int) -> None:
+@pytest.mark.parametrize("headers", [{}, {"Location": "https://[x/"}])
+async def test_redirect_without_an_address(step: int, headers: dict[str, str]) -> None:
     """Each sign-in step reports a redirect that leads nowhere."""
     script = login_script()
-    script[step] = FakeResponse(302)
+    script[step] = FakeResponse(302, "", headers)
     with pytest.raises(KevoConnectionError, match="address"):
         await KevoApi(FakeSession(*script), DEVICE).login("me", "pw")  # type: ignore[arg-type]
 
@@ -1303,8 +1308,7 @@ async def test_command_without_a_result_asks_for_the_position(
         await asyncio.sleep(0.05)
     assert seen[0] == (True, False)
     assert seen[-1] == (False, expected)
-    assert client._command_timers == {}
-    assert client._command_tasks == set()
+    assert client._command_watches == {}
 
 
 async def test_late_result_wins_over_the_check() -> None:
@@ -1344,30 +1348,193 @@ async def test_closing_stops_the_check() -> None:
     lock = KevoLock("a", "A", None, None, 50, False, False)
     with patch.object(client, "get_locks", lambda: asyncio.sleep(3600)):
         client._command_timed_out(lock)
-        (task,) = client._command_tasks
+        (task,) = client._command_checks.values()
         await asyncio.sleep(0)
         await client.close()
         await asyncio.wait([task])
     assert task.cancelled()
 
 
-async def test_command_timer_follows_the_command() -> None:
-    """Progress restarts the timer; a result, a snapshot or close() ends it."""
-    client = connected_client(RoutedSession([snap("Locked")], []))
+async def test_command_watch_follows_the_command() -> None:
+    """Progress restarts the timer; a result or close() ends it."""
+    client = connected_client(RoutedSession([], []))
     client._locks = {"a": KevoLock("a", "A", None, None, 50, False, False)}
     client.process_message(_locking())
-    first = client._command_timers["a"]
+    first = client._command_watches["a"].timer
     client.process_message(_locking(kevo.COMMAND_DELIVERED))
-    second = client._command_timers["a"]
+    second = client._command_watches["a"].timer
     assert first.cancelled()
     assert not second.cancelled()
     client.process_message(_locking(kevo.COMMAND_CANCELLED))
     assert second.cancelled()
+    # A result without a position ends locking, but the check stays.
     client.process_message(_locking())
-    await client.get_locks()
+    client.process_message(
+        _msg(lockId="a", command={"status": kevo.COMMAND_COMPLETE, "type": 1})
+    )
     assert client._locks["a"].is_locking is False
-    assert client._command_timers == {}
-    client.process_message(_locking())
-    third = client._command_timers["a"]
+    third = client._command_watches["a"].timer
     await client.close()
     assert third.cancelled()
+
+
+@pytest.mark.parametrize(
+    ("snapshot", "unlocking", "watched"),
+    [("Locked", True, True), ("Unlocked", False, False)],
+)
+async def test_snapshot_during_a_command(
+    snapshot: str, unlocking: bool, watched: bool
+) -> None:
+    """A reconnect mid-unlock must not make the door look locked."""
+    client = connected_client(RoutedSession([snap(snapshot)], []))
+    lock = KevoLock("a", "A", None, None, 50, True, False)
+    client._locks = {"a": lock}
+    client.process_message(
+        _msg(
+            lockId="a",
+            boltState=kevo.BOLT_LOCKED,
+            command={"status": kevo.COMMAND_PROCESSING, "type": kevo.BOLT_UNLOCKED},
+        )
+    )
+    await client.get_locks()
+    assert lock.is_unlocking is unlocking
+    assert ("a" in client._command_watches) is watched
+    await client.close()
+
+
+async def test_accepted_command_without_any_push_is_checked() -> None:
+    """Kevo accepts an unlock and then says nothing at all."""
+    lock = KevoLock("a", "A", None, None, 50, True, False)
+    client, _ = await logged_in(
+        nonce(), FakeResponse(200), nonce(), snap("Unlocked"), nonce()
+    )
+    client._locks = {"a": lock}
+    with patch.object(kevo, "COMMAND_TIMEOUT", 0.01):
+        await client.unlock("a")
+        assert client._command_watches["a"].lock is False
+        await asyncio.sleep(0.05)
+    assert lock.is_locked is False
+
+
+async def test_push_before_the_command_is_accepted_counts() -> None:
+    """The result can arrive before the answer to the request."""
+    client = connected_client(RoutedSession([], []))
+    client._locks = {"a": KevoLock("a", "A", None, None, 50, False, False)}
+
+    async def request(*args: Any) -> None:
+        client.process_message(_msg(lockId="a", boltState=kevo.BOLT_LOCKED))
+
+    with patch.object(client, "_api_request", request):
+        await client.lock("a")
+    assert client._command_watches == {}
+
+
+async def test_unexpected_error_during_the_check(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Whatever goes wrong, the lock ends up unknown and not on locking."""
+    client = connected_client(RoutedSession([], []))
+    lock = KevoLock("a", "A", None, None, 50, False, False, is_locking=True)
+    with patch.object(client, "get_locks", side_effect=RuntimeError("secret")):
+        await client._resolve_command(lock)
+    assert (lock.is_locking, lock.is_locked) == (False, None)
+    assert "RuntimeError" in caplog.text
+    assert "secret" not in caplog.text
+
+
+async def test_newer_check_replaces_a_slow_one() -> None:
+    """A slow, older answer can't overwrite what the newer check finds."""
+    client = connected_client(RoutedSession([], []))
+    lock = KevoLock("a", "A", None, None, 50, False, False)
+    with patch.object(client, "get_locks", lambda: asyncio.sleep(3600)):
+        client._command_timed_out(lock)
+        first = client._command_checks["a"]
+        await asyncio.sleep(0)
+        client._command_timed_out(lock)
+        await asyncio.wait([first])
+        assert first.cancelled()
+        second = client._command_checks["a"]
+        await client.close()
+        await asyncio.wait([second])
+
+
+async def test_end_of_the_loop_stops_watching() -> None:
+    """Rejected credentials end the loop without leaving a timer behind."""
+    session = RoutedSession([FakeResponse(403)], [], tokens=[FakeResponse(400)])
+    client = connected_client(session)
+    client._locks = {"a": KevoLock("a", "A", None, None, 50, False, False)}
+    client.process_message(_locking())
+    timer = client._command_watches["a"].timer
+    client._expires_at = 0
+    await client.run_websocket()
+    assert timer.cancelled()
+
+
+async def test_rejected_password_is_never_sent_again() -> None:
+    """After Kevo rejects the saved password, it's up to the user."""
+    client, session = await logged_in(
+        FakeResponse(400),
+        *login_script(FakeResponse(200, LOGIN_PAGE))[:3],
+        FakeResponse(400),
+    )
+    expire(client)
+    with pytest.raises(KevoAuthError):
+        await client._ensure_token()
+    expire(client)
+    with pytest.raises(KevoAuthError):
+        await client._ensure_token()
+    posts = [r for r in session.requests if r[1].endswith("/account/login")]
+    assert len(posts) == 2  # setup, and the one that was rejected
+
+
+async def test_sign_in_records_when_the_password_was_sent() -> None:
+    """The pause applies after setup and after a sign-in that failed halfway."""
+    client, session = await logged_in(
+        FakeResponse(400),  # right after setup: not again yet
+        FakeResponse(400),
+        *login_script()[:3],
+        FakeResponse(500),  # accepted the password, then failed
+        FakeResponse(400),
+    )
+    client._expires_at = 0
+    with pytest.raises(KevoConnectionError, match="soon after"):
+        await client._ensure_token()
+    expire(client)
+    with pytest.raises(KevoConnectionError, match="500"):
+        await client._ensure_token()
+    with pytest.raises(KevoConnectionError, match="soon after"):
+        await client._ensure_token()
+    assert not session.responses
+
+
+async def test_rejected_code_is_not_a_rejected_password() -> None:
+    """Kevo accepted the password by then, so this is worth a retry."""
+    script = login_script()
+    script[-1] = FakeResponse(400)
+    with pytest.raises(KevoConnectionError):
+        await KevoApi(FakeSession(*script), DEVICE).login("me", "pw")  # type: ignore[arg-type]
+
+
+async def test_missing_refresh_token_signs_in_again() -> None:
+    """Without a refresh token, the saved password still works."""
+    client, _ = await logged_in(*login_script())
+    client._refresh_token = None
+    await client._ensure_token()  # still valid: nothing to do
+    expire(client)
+    await client._ensure_token()
+    assert client._refresh_token == "refresh"
+
+
+@pytest.mark.parametrize("status", [401, 403])
+async def test_refused_connection_gets_another_token(status: int) -> None:
+    """A token that Kevo no longer accepts isn't kept until it expires."""
+    session = RoutedSession([], [], tokens=[FakeResponse(200, TOKENS)])
+    client = connected_client(session)
+
+    def refused() -> FakeWs:
+        raise aiohttp.WSServerHandshakeError(MagicMock(), (), status=status)
+
+    session.sockets.extend([refused, ClosingWs(client, [])])
+    with patch.object(kevo.asyncio, "sleep"):
+        await client.run_websocket()
+    assert not session.tokens

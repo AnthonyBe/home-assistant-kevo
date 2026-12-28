@@ -132,6 +132,14 @@ class KevoOutage:
     last_error: str | None = None
 
 
+@dataclass(frozen=True)
+class _CommandWatch:
+    """A command whose result hasn't arrived yet."""
+
+    timer: asyncio.TimerHandle
+    lock: bool  # whether it was to lock, not unlock
+
+
 @dataclass
 class KevoLock:
     """State of a single Kevo lock."""
@@ -356,8 +364,9 @@ class KevoApi:
         self._outage_began = 0.0
         self._outage_count = 0
         self._outages: deque[KevoOutage] = deque(maxlen=RECENT_OUTAGES)
-        self._command_timers: dict[str, asyncio.TimerHandle] = {}
-        self._command_tasks: set[asyncio.Task[None]] = set()
+        # Per lock: the command that has no result yet, and the check for it.
+        self._command_watches: dict[str, _CommandWatch] = {}
+        self._command_checks: dict[str, asyncio.Task[None]] = {}
 
     @property
     def user_id(self) -> str | None:
@@ -401,10 +410,11 @@ class KevoApi:
 
     @staticmethod
     def _location(headers: Any) -> str:
-        location = headers.get("Location")
-        if not isinstance(location, str):
-            raise KevoConnectionError("Redirect without an address")
-        return location
+        """Return the full address that a sign-in step redirects to."""
+        try:
+            return urljoin(LOGIN_URL_BASE, headers["Location"])
+        except (KeyError, TypeError, ValueError) as err:
+            raise KevoConnectionError("Redirect without a usable address") from err
 
     @staticmethod
     def _expect(status: int, *allowed: int) -> None:
@@ -426,11 +436,13 @@ class KevoApi:
         """
         try:
             access_token = data["access_token"]
+            if not isinstance(access_token, str):
+                raise TypeError  # noqa: TRY301
             expires_at = time.time() + float(data["expires_in"])
             refresh_token = (
                 data["refresh_token"]
                 if not refresh
-                else data.get("refresh_token", self._refresh_token)
+                else data.get("refresh_token") or self._refresh_token
             )
             id_token = data["id_token"] if not refresh else data.get("id_token")
         except (AttributeError, KeyError, TypeError, ValueError) as err:
@@ -482,9 +494,7 @@ class KevoApi:
         )
         self._expect(status, 302)
 
-        status, _, body = await self._request(
-            "GET", urljoin(LOGIN_URL_BASE, self._location(headers))
-        )
+        status, _, body = await self._request("GET", self._location(headers))
         self._expect(status, 200)
         token_match = re.search(
             r'<input name="__RequestVerificationToken" .+ value="(.+?)"', body
@@ -509,16 +519,16 @@ class KevoApi:
             },
         )
         if status == 200:
-            # The login form was rendered again: credentials were rejected.
+            # The login form was rendered again: credentials were rejected. Any
+            # other page counts too, because sending a wrong password again and
+            # again is worse than asking the user once too often.
             raise KevoAuthError("Invalid credentials")
         self._expect(status, 302)
         location = self._location(headers)
         if location == INVALID_LOGIN_URL:
             raise KevoAuthError("Invalid credentials")
 
-        status, headers, _ = await self._request(
-            "GET", urljoin(LOGIN_URL_BASE, location)
-        )
+        status, headers, _ = await self._request("GET", location)
         self._expect(status, 302)
         fragment = urlparse(urlparse(self._location(headers)).fragment)
         codes = parse_qs(fragment.query).get("code")
@@ -537,8 +547,7 @@ class KevoApi:
                 "redirect_uri": REDIRECT_URI,
             },
         )
-        if status in (400, 401):
-            raise KevoAuthError("Authorisation code rejected")
+        # Not an authentication error: Kevo accepted the password by now.
         self._expect(status, 200)
         self._store_tokens(self._json(body))
         self._credentials = (username, password)
@@ -560,14 +569,21 @@ class KevoApi:
         _LOGGER.debug("Kevo ended the session, signing in again")
         # The same start as at setup; the session belongs to this client alone.
         self._session.cookie_jar.clear()
-        await self.login(*self._credentials)
+        try:
+            await self.login(*self._credentials)
+        except KevoAuthError:
+            self._credentials = None  # never send a rejected password again
+            raise
 
     async def _ensure_token(self, force: bool = False) -> None:
         """Refresh the access token if it is about to expire."""
         async with self._token_lock:
-            if self._refresh_token is None:
+            if self._refresh_token is None and self._credentials is None:
                 raise KevoAuthError("Not logged in")
             if not force and self._expires_at > time.time() + TOKEN_REFRESH_MARGIN:
+                return
+            if self._refresh_token is None:
+                await self._sign_in_again()
                 return
             status, _, body = await self._request(
                 "POST",
@@ -619,7 +635,8 @@ class KevoApi:
                 raise KevoPermissionError("Not permitted")
             self._expect(status, 200, 201, 202, 204)
             return self._json(text) if text else None
-        raise KevoAuthError("Access denied after token refresh")
+        # The session was just renewed, so a new password wouldn't change this.
+        raise KevoPermissionError("Access denied after token refresh")
 
     async def get_locks(self) -> list[KevoLock]:
         """Fetch all locks on the account and merge them into the cache.
@@ -650,18 +667,10 @@ class KevoApi:
                 locks.append(new)
                 added.append(new)
                 continue
-            keep = frozenset().union(
-                *(
-                    group
-                    for group in (POSITION_FIELDS, BATTERY_FIELDS)
-                    if self._push_revisions.get((new.lock_id, group), 0)
-                    != revisions.get((new.lock_id, group), 0)
-                )
-            )
+            keep = self._fields_to_keep(new, revisions)
             before = current.state_key()
             current.update_from(new, keep=keep)
             current.available = True
-            self._watch_command(current)
             if current.state_key() != before:
                 changed.append(current)
             locks.append(current)
@@ -677,6 +686,25 @@ class KevoApi:
         for lock in added:
             self._call(self._lock_added_callbacks, lock)
         return locks
+
+    def _fields_to_keep(
+        self, new: KevoLock, revisions: dict[tuple[str, frozenset[str]], int]
+    ) -> frozenset[str]:
+        """Return the fields that this snapshot must not change."""
+        keep = frozenset().union(
+            *(
+                group
+                for group in (POSITION_FIELDS, BATTERY_FIELDS)
+                if self._push_revisions.get((new.lock_id, group), 0)
+                != revisions.get((new.lock_id, group), 0)
+            )
+        )
+        if (watch := self._command_watches.get(new.lock_id)) is not None:
+            if keep >= POSITION_FIELDS or new.is_locked != watch.lock:
+                # Not there yet, or the snapshot is from before the command.
+                return keep | {"is_locking", "is_unlocking"}
+            self._stop_watching(new.lock_id)
+        return keep
 
     def _bump(self, lock: KevoLock, group: frozenset[str]) -> None:
         key = (lock.lock_id, group)
@@ -694,28 +722,29 @@ class KevoApi:
     def _notify(self, lock: KevoLock) -> None:
         self._call(self._lock_callbacks, lock)
 
-    def _watch_command(self, lock: KevoLock, *, restart: bool = False) -> None:
-        """Find out where the bolt is if Kevo never says how a command ended.
+    def _watch_command(self, lock: KevoLock, target_locked: bool) -> None:
+        """Check on a command later, in case Kevo never says how it ended.
 
-        Home Assistant shows locking/unlocking instead of the bolt position, so
-        a missing message would hide that a door is unlocked.
+        A missing message would otherwise leave the lock on locking/unlocking,
+        or on its old position, which could hide that a door is unlocked.
         """
-        busy = lock.is_locking or lock.is_unlocking
-        if (not busy or restart) and (
-            timer := self._command_timers.pop(lock.lock_id, None)
-        ):
-            timer.cancel()
-        if busy and restart:
-            self._command_timers[lock.lock_id] = asyncio.get_running_loop().call_later(
-                COMMAND_TIMEOUT, self._command_timed_out, lock
-            )
+        self._stop_watching(lock.lock_id)
+        timer = asyncio.get_running_loop().call_later(
+            COMMAND_TIMEOUT, self._command_timed_out, lock
+        )
+        self._command_watches[lock.lock_id] = _CommandWatch(timer, target_locked)
+
+    def _stop_watching(self, lock_id: str) -> None:
+        if (watch := self._command_watches.pop(lock_id, None)) is not None:
+            watch.timer.cancel()
 
     def _command_timed_out(self, lock: KevoLock) -> None:
         _LOGGER.debug("No result for the last command to %s", lock.lock_id)
-        self._command_timers.pop(lock.lock_id, None)
+        self._command_watches.pop(lock.lock_id, None)
+        if (running := self._command_checks.get(lock.lock_id)) is not None:
+            running.cancel()  # its answer would be older
         task = asyncio.get_running_loop().create_task(self._resolve_command(lock))
-        self._command_tasks.add(task)
-        task.add_done_callback(self._command_tasks.discard)
+        self._command_checks[lock.lock_id] = task
 
     async def _resolve_command(self, lock: KevoLock) -> None:
         """Ask Kevo for the position; without an answer it's unknown.
@@ -723,34 +752,41 @@ class KevoApi:
         The last pushed position may be from before the command, so showing
         that could report an open door as locked.
         """
-        revision = self._push_revisions.get((lock.lock_id, POSITION_FIELDS), 0)
+        key = (lock.lock_id, POSITION_FIELDS)
+        revision = self._push_revisions.get(key, 0)
         known = False
         try:
             await self.get_locks()
             known = True
         except KevoError as err:
             _LOGGER.debug("Can't check the position of %s: %s", lock.lock_id, err)
-        if lock.lock_id in self._command_timers:
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.error("Error checking a lock: %s", describe_unexpected(err))
+        if lock.lock_id in self._command_watches:
             return  # a newer command is being watched
         lock.is_locking = lock.is_unlocking = False
-        pushed = self._push_revisions.get((lock.lock_id, POSITION_FIELDS), 0)
-        if not known and pushed == revision:
+        if not known and self._push_revisions.get(key, 0) == revision:
             lock.is_locked = None
         self._notify(lock)
 
     def _stop_watching_commands(self) -> None:
-        for timer in self._command_timers.values():
-            timer.cancel()
-        self._command_timers.clear()
-        for task in self._command_tasks:
+        for lock_id in list(self._command_watches):
+            self._stop_watching(lock_id)
+        for task in self._command_checks.values():
             task.cancel()
 
     async def _send_command(self, lock_id: str, command: int) -> None:
+        key = (lock_id, POSITION_FIELDS)
+        revision = self._push_revisions.get(key, 0)
         await self._api_request(
             "POST",
             f"/api/v2/users/{self._user_id}/locks/{lock_id}/commands",
             {"command": command},
         )
+        lock = self._locks.get(lock_id)
+        # A push during the request already tells how the command is going.
+        if lock and not self._closing and self._push_revisions.get(key, 0) == revision:
+            self._watch_command(lock, command == BOLT_LOCKED)
 
     async def lock(self, lock_id: str) -> None:
         """Send a lock command."""
@@ -859,7 +895,13 @@ class KevoApi:
         if isinstance(command, dict):
             _apply_command_state(lock, command)
             self._bump(lock, POSITION_FIELDS)
-            self._watch_command(lock, restart=True)
+            if lock.is_locking or lock.is_unlocking:
+                self._watch_command(lock, lock.is_locking)
+            elif (
+                command.get("status") in (COMMAND_COMPLETE, COMMAND_CANCELLED)
+                and "boltState" in body
+            ):  # without a position, the check still has to find it out
+                self._stop_watching(lock.lock_id)
 
         self._notify(lock)
 
@@ -948,6 +990,8 @@ class KevoApi:
                 reason = str(err)
             except (aiohttp.ClientError, TimeoutError) as err:
                 reason = describe_error(err)
+                if getattr(err, "status", None) in (401, 403):
+                    self._expires_at = 0  # get another token for the next try
             except Exception as err:  # noqa: BLE001
                 # Ending here would leave the locks unavailable until a reload.
                 # Not logged with its message, which could contain the token.

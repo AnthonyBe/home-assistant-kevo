@@ -15,7 +15,10 @@
 - An unexpected answer from Kevo can no longer stop updates until a reload.
 - A lock no longer stays on "locking" or "unlocking" if Kevo doesn't report how
   the command ended. After a minute it asks for the position, and shows
-  "unknown" if there is no answer.
+  "unknown" if there is no answer. A reconnect during a command no longer shows
+  the position from before it.
+- A battery level that isn't a number shows as unknown instead of preventing the
+  battery sensor from being added.
 
 ### Changed
 - Diagnostics show how often the connection to Kevo dropped, and when, why and
