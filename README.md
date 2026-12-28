@@ -81,7 +81,15 @@ Each time the connection is made (at start-up and after any outage), the
 current state of every lock is read before the entities become available, so
 changes made while disconnected are picked up. While the connection is down,
 the entities show as **unavailable** and it is retried with increasing delays
-(up to 4 minutes).
+(up to 1 minute).
+
+If Kevo ends the session, the integration signs in again with the saved
+password. You are only asked for a password if Kevo rejects that one.
+
+A minute after each command and each new connection, the integration asks Kevo
+for the lock's position once more, in case a message got lost. If Kevo doesn't
+answer after a command, the lock shows as **unknown**. It asks again every
+minute until it gets an answer.
 
 ## Examples
 
@@ -137,7 +145,8 @@ arrival, or alert when a battery drops below 20%.
 
 - **Entities are unavailable:** check that the Kevo Plus gateway is online and
   that the locks respond in the Kevo app. The integration reconnects by
-  itself.
+  itself. The diagnostics (below) list the latest 20 outages since it was
+  loaded: when each began, how long it lasted and why.
 - **Sign-in fails:** make sure you can sign in at mykevo.com with the same
   details. Use **Reconfigure** to change them.
 - **Diagnostics:** Kevo Plus → ⋮ → **Download diagnostics** gives the

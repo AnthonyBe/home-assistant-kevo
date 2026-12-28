@@ -180,7 +180,11 @@ async def test_diagnostics_redacts_credentials(
     assert data["username"] == REDACTED
     assert data["password"] == REDACTED
     assert data["device_id"] == REDACTED
-    assert diag["websocket_connected"] is True
+    assert diag["connection"] == {
+        "connected": True,
+        "outages": 0,
+        "recent_outages": [],
+    }
     assert {lock["is_locked"] for lock in diag["locks"]} == {True, False}
     assert {lock["lock_id"] for lock in diag["locks"]} == {REDACTED}
     assert {lock["name"] for lock in diag["locks"]} == {REDACTED}

@@ -6,8 +6,24 @@
 - Deselecting a lock removes its device with `async_remove_device`. The call
   used before is deprecated and stops working in Home Assistant 2027.8; until
   then it logged a warning.
+- Shorter outages: after losing the connection to Kevo, the integration waits at
+  most 1 minute between retries (it was 4), and gives up on an unanswered
+  connection after 30 seconds.
+- When Kevo ends the session, the integration signs in again with the saved
+  password. It used to ask you for the password, and the locks stayed
+  unavailable until you gave it.
+- An unexpected answer from Kevo can no longer stop updates until a reload.
+- A lock no longer stays on "locking" or "unlocking", or shows its old position,
+  when a message from Kevo about a command gets lost. A minute after each
+  command and each new connection, the integration asks for the position again.
+  After a command it shows "unknown" if Kevo doesn't answer. A reconnect during
+  a command no longer shows the position from before it.
+- A battery level that isn't a number shows as unknown instead of preventing the
+  battery sensor from being added.
 
 ### Changed
+- Diagnostics show how often the connection to Kevo dropped, and when, why and
+  for how long. The log entry about a lost connection gives the reason.
 - Tests fail if Home Assistant reports deprecated or blocking use by this
   integration.
 - Development: added `CONTRIBUTING.md`, a pull request template, one command
