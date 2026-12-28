@@ -694,6 +694,8 @@ async def test_lock_missing_from_snapshot_is_unavailable_until_listed() -> None:
     await client.get_locks()
     assert b.available is True
     assert notified == [("b", False), ("b", True)]
+    assert "b" in client._command_watches  # looked for again in a minute
+    await client.close()
 
 
 async def test_run_websocket_auth_failure_stops() -> None:
@@ -940,6 +942,7 @@ def test_failing_listener_does_not_break_processing(
         ("150", 100),  # clamped to a valid percentage
         ("-5", 0),
         ("77.0", 77),
+        ("1" + "0" * 400, 100),  # too large for a float
     ],
 )
 def test_battery_values_are_finite_and_clamped(raw: str, expected: int) -> None:
@@ -1408,7 +1411,7 @@ async def test_accepted_command_without_any_push_is_checked() -> None:
     client._locks = {"a": lock}
     with patch.object(kevo, "COMMAND_TIMEOUT", 0.01):
         await client.unlock("a")
-        assert client._command_watches["a"].lock is False
+        assert client._command_watches["a"].target is False
         await asyncio.sleep(0.05)
     assert lock.is_locked is False
 
@@ -1454,7 +1457,7 @@ async def test_unanswered_command_is_checked_too(error: BaseException) -> None:
         pytest.raises(type(error)),
     ):
         await client.unlock("a")
-    assert client._command_watches["a"].lock is False
+    assert client._command_watches["a"].target is False
     await client.close()
 
 
@@ -1462,8 +1465,10 @@ async def test_check_stops_when_the_user_is_needed() -> None:
     """With rejected credentials, asking every minute makes no sense."""
     client = connected_client(RoutedSession([], []))
     lock = KevoLock("a", "A", None, None, 50, True, False)
+    client._on_auth_failed = MagicMock()
     with patch.object(client, "get_locks", side_effect=KevoAuthError("x")):
         await client._resolve_command(lock, False)
+    client._on_auth_failed.assert_called_once_with()
     assert lock.is_locked is None
     assert client._command_watches == {}
 
@@ -1600,6 +1605,79 @@ async def test_recent_push_beats_a_snapshot_that_disagrees(
     client._position_pushed["a"] -= age
     await client.get_locks()
     assert lock.is_locked is locked
-    # Whichever is right, it's checked once more.
+    # A push that won is checked once more.
     assert ("a" in client._command_watches) is (not locked)
+    await client.close()
+
+
+async def test_slow_answer_does_not_make_a_push_look_old() -> None:
+    """What counts is how fresh the push was when the question was asked."""
+    client = connected_client(RoutedSession([], []))
+    lock = KevoLock("a", "A", None, None, 50, True, False)
+    client._locks = {"a": lock}
+    client._connected = True
+    client.process_message(_msg(lockId="a", boltState=kevo.BOLT_UNLOCKED))
+
+    async def slow(*args: Any) -> Any:
+        client._position_pushed["a"] -= 15  # as if 15 seconds went by
+        return {"locks": [{"id": "a", "name": "A", "boltState": "Locked"}]}
+
+    before = time.monotonic()
+    with (
+        patch.object(client, "_api_request", slow),
+        patch.object(kevo.time, "monotonic", side_effect=[before - 15, before]),
+    ):
+        await client.get_locks()
+    assert lock.is_locked is False
+    await client.close()
+
+
+async def test_progress_without_a_position_is_no_proof_of_it() -> None:
+    """A bare "complete" must not protect an old position from a snapshot."""
+    client = connected_client(RoutedSession([snap("Unlocked")], []))
+    lock = KevoLock("a", "A", None, None, 50, True, False)
+    client._locks = {"a": lock}
+    client._connected = True
+    client.process_message(
+        _msg(lockId="a", command={"status": kevo.COMMAND_COMPLETE, "type": 2})
+    )
+    await client.get_locks()
+    assert lock.is_locked is False
+    await client.close()
+
+
+async def test_position_is_checked_again_after_connecting() -> None:
+    """The refresh after an outage can be behind, with no push to correct it."""
+    checked = asyncio.Event()
+
+    class OpenWs(FakeWs):
+        async def __anext__(self) -> aiohttp.WSMessage:
+            await checked.wait()
+            client._closing = True
+            raise StopAsyncIteration
+
+    session = RoutedSession([snap("Locked"), snap("Unlocked")], [OpenWs([])])
+    client = connected_client(session)
+    lock = KevoLock("a", "A", None, None, 50, True, False)
+    client._locks = {"a": lock}
+    client.register_lock_callback(lambda lk: lk.is_locked is False and checked.set())
+    with patch.object(kevo, "COMMAND_TIMEOUT", 0):
+        async with asyncio.timeout(5):
+            await client.run_websocket()
+    assert lock.is_locked is False
+
+
+async def test_failed_routine_check_keeps_the_position() -> None:
+    """Without a command there's no reason to doubt it, only to ask again."""
+    client = connected_client(RoutedSession([FakeResponse(500)], []))
+    lock = KevoLock("a", "A", None, None, 50, True, False)
+    client._locks = {"a": lock}
+    client._check_later(lock)
+    planned = client._command_watches["a"]
+    client._check_later(lock)
+    assert client._command_watches["a"] is planned  # not postponed
+    client._stop_watching("a")
+    await client._resolve_command(lock, None)
+    assert lock.is_locked is True
+    assert client._command_watches["a"].target is None
     await client.close()

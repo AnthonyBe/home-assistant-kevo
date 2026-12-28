@@ -6,9 +6,9 @@
 - Deselecting a lock removes its device with `async_remove_device`. The call
   used before is deprecated and stops working in Home Assistant 2027.8; until
   then it logged a warning.
-- Shorter outages: after losing the connection to Kevo, the integration retries
-  at least every minute (it waited up to 4 minutes), and gives up on an
-  unanswered connection after 30 seconds.
+- Shorter outages: after losing the connection to Kevo, the integration waits at
+  most 1 minute between retries (it was 4), and gives up on an unanswered
+  connection after 30 seconds.
 - When Kevo ends the session, the integration signs in again with the saved
   password. It used to ask you for the password, and the locks stayed
   unavailable until you gave it.

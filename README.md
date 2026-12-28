@@ -86,9 +86,10 @@ the entities show as **unavailable** and it is retried with increasing delays
 If Kevo ends the session, the integration signs in again with the saved
 password. You are only asked for a password if Kevo rejects that one.
 
-A minute after each command, the integration asks Kevo for the lock's
-position, in case a message about it got lost. If Kevo doesn't answer, the
-lock shows as **unknown**, and it asks again every minute.
+A minute after each command and each new connection, the integration asks Kevo
+for the lock's position once more, in case a message got lost. If Kevo doesn't
+answer after a command, the lock shows as **unknown**. It asks again every
+minute until it gets an answer.
 
 ## Examples
 
