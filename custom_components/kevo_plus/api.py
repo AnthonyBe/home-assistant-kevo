@@ -719,7 +719,8 @@ class KevoApi:
             )
         )
         # While connected, a push from just now beats a snapshot that disagrees;
-        # the check settles it. After an outage a push may have been missed.
+        # the check settles it. After an outage a push may have been missed. It
+        # never hides a jam, though, because the message about it may be lost.
         current = self._locks[new.lock_id]
         for group in (POSITION_FIELDS, JAM_FIELDS):
             pushed = self._pushed_at.get((new.lock_id, group))
@@ -727,6 +728,7 @@ class KevoApi:
                 self._connected
                 and pushed is not None
                 and started - pushed < RECENT_PUSH
+                and (group is POSITION_FIELDS or current.is_jammed)
                 and any(getattr(new, f) != getattr(current, f) for f in group)
             ):
                 keep |= group

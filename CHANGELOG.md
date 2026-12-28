@@ -21,8 +21,8 @@
 - A lock no longer briefly shows its old position when it jams, or when another
   lock is checked during a command (since 2.2.0b1).
 - Set-ups that began with 1.x sent Kevo a device ID made from a hash of the
-  password. The update looks for these and replaces them with a random one. Set-ups made with 2.x
-  already have a random one, and keep it.
+  password. The update looks for these and replaces them with a random one.
+  Set-ups made with 2.x already have a random one, and keep it.
 - A battery level that isn't a number shows as unknown instead of preventing the
   battery sensor from being added.
 

@@ -1743,6 +1743,22 @@ async def test_lagging_snapshot_does_not_clear_a_fresh_jam(
     await client.close()
 
 
+@pytest.mark.parametrize(
+    ("bolt", "snapshot"),
+    [(kevo.BOLT_LOCKED, "LockedBoltJam"), (kevo.BOLT_UNLOCKED, "UnlockedBoltJam")],
+)
+async def test_fresh_push_does_not_hide_a_jam(bolt: int, snapshot: str) -> None:
+    """The message about the jam got lost, but the snapshot knows about it."""
+    client = connected_client(RoutedSession([snap(snapshot)], []))
+    lock = KevoLock("a", "A", None, None, 50, None, False)
+    client._locks = {"a": lock}
+    client._connected = True
+    client.process_message(_msg(lockId="a", boltState=bolt))
+    await client.get_locks()
+    assert lock.is_jammed is True
+    await client.close()
+
+
 async def test_jam_during_a_failed_check_leaves_the_position_unknown() -> None:
     """A jam that arrives meanwhile doesn't confirm the position either."""
     client = connected_client(RoutedSession([], []))
