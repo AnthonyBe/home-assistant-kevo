@@ -88,7 +88,7 @@ Each lock is a device with:
 | Lock | Lock and unlock. Shows locked, unlocked, locking, unlocking and jammed. |
 | Battery | Battery level in % (diagnostic). |
 
-## How updates work
+## How lock changes reach Home Assistant
 
 Home Assistant keeps one connection open to the Kevo cloud, which pushes a
 message when the gateway reports a change, whether the lock was turned by hand,
