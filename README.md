@@ -102,19 +102,21 @@ lock itself, so every change makes this trip:
 
 ```text
 Turned by hand or key:
-  lock ──Bluetooth──▶ Kevo Plus gateway ──internet──▶ Kevo cloud ──▶ Home Assistant
+
+  Lock --(Bluetooth)--> Gateway --(internet)--> Kevo cloud --> Home Assistant
 
 Lock or unlock from Home Assistant, there and back:
-  Home Assistant ──▶ Kevo cloud ──internet──▶ gateway ──Bluetooth──▶ lock (bolt turns)
-  Home Assistant ◀── Kevo cloud ◀──internet── gateway ◀──Bluetooth── lock (result)
+
+  Home Assistant --> Kevo cloud --(internet)--> Gateway --(Bluetooth)--> Lock
+  Home Assistant <-- Kevo cloud <--(internet)-- Gateway <--(Bluetooth)-- Lock
 ```
 
 | Step | Where time goes |
 | --- | --- |
-| Lock ↔ gateway | Probably most of it. The lock runs on batteries and uses low-power Bluetooth. Distance, walls and low batteries can add to it. |
+| Lock and gateway | Probably most of it. The lock runs on batteries and uses low-power Bluetooth. Distance, walls and low batteries can add to it. |
 | Bolt turning | A moment, for commands only. |
-| Gateway ↔ Kevo cloud | Your internet connection, and however busy Kevo is. |
-| Kevo cloud → Home Assistant | However long Kevo takes to send it. The integration doesn't wait for a next poll: it shows each message as it arrives. |
+| Gateway and Kevo cloud | Your internet connection, and however busy Kevo is. |
+| Kevo cloud to Home Assistant | However long Kevo takes to send it. The integration doesn't wait for a next poll: it shows each message as it arrives. |
 
 Kevo doesn't publish timings, and the integration only sees the end of the trip.
 What we do know:
