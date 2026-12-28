@@ -8,8 +8,8 @@ This integration is kept at a Platinum-equivalent standard (see
 1. **Branch** from `master`: `fix/...`, `feat/...`, `docs/...`, `ci/...`.
 2. **Change one thing.** Unrelated fixes get their own pull request.
 3. **Test it.** A fix needs a test that fails without it.
-4. **Update `CHANGELOG.md`** under `## Unreleased` (or the current beta's
-   heading), written for users.
+4. **Update `CHANGELOG.md`**, written for users: under `## Unreleased`, or
+   under the current beta's heading while a beta is out, never both.
 5. **Run the checks** (below) until everything says `PASS`.
 6. **Open a pull request** and complete every section of the template.
 7. **Get two reviews.** First, a new sub-agent that did not write the change
@@ -92,8 +92,8 @@ who is affected and what they must do, in both the pull request and changelog.
 ## Releases
 
 1. Open a `release: x.y.z` pull request that sets the version in
-   `manifest.json` and `pyproject.toml`, and renames `## Unreleased` in
-   `CHANGELOG.md` to `## x.y.z`.
+   `manifest.json` and `pyproject.toml`, and renames `## Unreleased`
+   (or the beta's heading) in `CHANGELOG.md` to `## x.y.z`.
 2. Merge it, then publish a GitHub release tagged `x.y.z` from `master`, using
    that changelog section as the notes.
 3. Update through the Marketplace on a real system. Confirm the integration

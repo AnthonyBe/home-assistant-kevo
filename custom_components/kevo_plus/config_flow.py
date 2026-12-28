@@ -60,7 +60,7 @@ class KevoConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Kevo Plus."""
 
     VERSION = 1
-    MINOR_VERSION = 2
+    MINOR_VERSION = 3
 
     def __init__(self) -> None:
         """Initialise the flow."""

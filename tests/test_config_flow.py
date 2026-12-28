@@ -45,7 +45,7 @@ async def test_user_flow_happy_path(hass: HomeAssistant, mock_api: ApiMocks) -> 
     assert result["title"] == "me@example.com"
     entry = result["result"]
     assert entry.unique_id == USER_ID
-    assert entry.minor_version == 2
+    assert entry.minor_version == 3
     assert entry.data[CONF_LOCKS] == [FRONT]
     assert entry.options == {CONF_LOCKS: [FRONT]}
     assert len(entry.data[CONF_DEVICE_ID]) == 36

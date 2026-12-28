@@ -85,7 +85,7 @@ def mock_config_entry() -> MockConfigEntry:
         title="me@example.com",
         unique_id=USER_ID,
         version=1,
-        minor_version=2,
+        minor_version=3,
         data={
             CONF_USERNAME: "me@example.com",
             CONF_PASSWORD: "secret",

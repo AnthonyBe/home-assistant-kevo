@@ -115,17 +115,28 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     function: Home Assistant rejects them itself (MIGRATION_ERROR).
     """
 
-    if entry.minor_version < 2:
-        # Persist the device id that 1.x derived from the password on every
-        # start, so it stays stable across password changes from now on.
-        password: str = entry.data[CONF_PASSWORD]
-        device_id = uuid.UUID(bytes=hashlib.md5(password.encode()).digest())
+    if entry.minor_version < 3:
+        device_id = entry.data.get(CONF_DEVICE_ID)
+        if device_id is None or _from_password(device_id, entry.data[CONF_PASSWORD]):
+            device_id = str(uuid.uuid4())
         hass.config_entries.async_update_entry(
             entry,
-            data={**entry.data, CONF_DEVICE_ID: str(device_id)},
-            minor_version=2,
+            data={**entry.data, CONF_DEVICE_ID: device_id},
+            minor_version=3,
         )
-        _LOGGER.debug("Migrated config entry to version 1.2")
+        _LOGGER.debug("Migrated config entry to version 1.3")
+
+
+def _from_password(device_id: str, password: str) -> bool:
+    """Return whether 1.x made this device id, from a plain hash of the password.
+
+    Kevo receives the id at every sign-in, in the address of the request, so it
+    shouldn't give away anything about the password. 2.x makes a random one. The
+    password may have changed since, but a hash rarely looks like a random id.
+    """
+    derived = uuid.UUID(bytes=hashlib.md5(password.encode()).digest())
+    parsed = uuid.UUID(device_id)
+    return parsed == derived or parsed.version != 4
 
 
 async def async_remove_config_entry_device(

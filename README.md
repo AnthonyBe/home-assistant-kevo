@@ -92,8 +92,48 @@ Each lock is a device with:
 
 Home Assistant keeps one connection open to the Kevo cloud, which pushes a
 message whenever a lock changes, whether it was turned by hand, by key, from
-the Kevo app or from Home Assistant. Changes usually appear within about 10
-seconds; the delay comes from the Kevo cloud and the gateway.
+the Kevo app or from Home Assistant.
+
+### How long a change takes
+
+**Allow up to about 20 seconds** for a change to show up. Home Assistant never
+talks to the lock itself, so every change makes this trip:
+
+```text
+Turned by hand or key:
+  lock ──Bluetooth──▶ Kevo Plus gateway ──internet──▶ Kevo cloud ──▶ Home Assistant
+
+Lock or unlock from Home Assistant, there and back:
+  Home Assistant ──▶ Kevo cloud ──internet──▶ gateway ──Bluetooth──▶ lock (bolt turns)
+  Home Assistant ◀── Kevo cloud ◀──internet── gateway ◀──Bluetooth── lock (result)
+```
+
+| Step | Where time goes |
+| --- | --- |
+| Lock ↔ gateway | Probably most of it. The lock runs on batteries and uses low-power Bluetooth. Distance, walls and low batteries can add to it. |
+| Bolt turning | A moment, for commands only. |
+| Gateway ↔ Kevo cloud | Your internet connection, and however busy Kevo is. |
+| Kevo cloud → Home Assistant | Immediate while connected. The integration doesn't poll, and shows each message as it arrives. |
+
+Kevo doesn't publish timings, and the integration only sees the end of the trip.
+What we do know:
+
+- **From Home Assistant:** 8 and 14 seconds from the command to the result, in
+  tests with 2.2.0b1 on one system. The lock shows as **locking** or
+  **unlocking** meanwhile.
+- **By hand or key:** nothing shows until the message arrives, so the old
+  position stays visible for those seconds.
+- **Very quick turns may never show up.** If you lock and unlock again within
+  about 20 seconds, Kevo may only report where the bolt ended up. In one test, 6
+  seconds locked wasn't reported at all, and 72 seconds was.
+
+For automations, this means:
+
+- Don't rely on seeing a lock change that lasts less than about 20 seconds.
+- To react as soon as a door opens, use a door sensor. A lock only knows where
+  its bolt is, not whether the door is closed.
+
+### After an outage
 
 Each time the connection is made (at start-up and after any outage), the
 current state of every lock is read before the entities become available, so
@@ -152,6 +192,8 @@ arrival, or alert when a battery drops below 20%.
   of those is down.
 - **Admin eKeys.** Locks shared with you as a standard (non-admin) eKey can't
   be controlled and fail with an error.
+- **Changes take a while.** Allow up to about 20 seconds, and very quick turns
+  may be missed; see [How long a change takes](#how-long-a-change-takes).
 - **No access history.** Who locked or unlocked a door, and eKey management,
   are not available; use the Kevo app for those.
 - **Battery level** is whatever the lock reports to the Kevo cloud, which
@@ -174,7 +216,8 @@ arrival, or alert when a battery drops below 20%.
   problem, then disable it to download the log.
 
 Report problems at
-[github.com/AnthonyBe/home-assistant-kevo/issues](https://github.com/AnthonyBe/home-assistant-kevo/issues).
+[github.com/AnthonyBe/home-assistant-kevo/issues](https://github.com/AnthonyBe/home-assistant-kevo/issues),
+but report security problems privately: see [SECURITY.md](SECURITY.md).
 
 ## Remove the integration
 

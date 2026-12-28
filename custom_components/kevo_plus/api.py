@@ -197,7 +197,8 @@ class KevoLock:
 
 _DESCRIPTIVE_FIELDS = frozenset({"name", "firmware", "brand"})
 # Field groups a websocket push can set independently.
-BOLT_FIELDS = frozenset({"is_locked", "is_jammed"})
+POSITION_FIELDS = frozenset({"is_locked"})
+JAM_FIELDS = frozenset({"is_jammed"})
 COMMAND_FIELDS = frozenset({"is_locking", "is_unlocking"})
 BATTERY_FIELDS = frozenset({"battery_level"})
 
@@ -317,14 +318,17 @@ _BOLT_STATES: dict[int, tuple[bool | None, bool]] = {
 }
 
 
-def _apply_bolt_state(lock: KevoLock, bolt: Any) -> None:
+def _apply_bolt_state(lock: KevoLock, bolt: Any) -> bool:
+    """Apply a pushed bolt state; return whether it says where the bolt is."""
     if (state := _BOLT_STATES.get(bolt)) is None:
         _LOGGER.debug("Unknown bolt state %s for %s", bolt, lock.lock_id)
         lock.is_locked = lock.is_jammed = None
-        return
+        return True  # the old position no longer holds
     is_locked, lock.is_jammed = state
-    if is_locked is not None:
-        lock.is_locked = is_locked
+    if is_locked is None:
+        return False  # jammed, wherever it is
+    lock.is_locked = is_locked
+    return True
 
 
 def _apply_command_state(lock: KevoLock, command: dict[str, Any]) -> None:
@@ -704,15 +708,16 @@ class KevoApi:
         keep = frozenset().union(
             *(
                 group
-                for group in (BOLT_FIELDS, COMMAND_FIELDS, BATTERY_FIELDS)
+                for group in (
+                    POSITION_FIELDS,
+                    JAM_FIELDS,
+                    COMMAND_FIELDS,
+                    BATTERY_FIELDS,
+                )
                 if self._push_revisions.get((new.lock_id, group), 0)
                 != revisions.get((new.lock_id, group), 0)
             )
         )
-        watch = self._command_watches.get(new.lock_id)
-        if watch and watch.target is not None and new.is_locked != watch.target:
-            # Not there yet, or the snapshot is from before the command.
-            keep |= COMMAND_FIELDS
         # While connected, a push from just now beats a snapshot that disagrees;
         # the check settles it. After an outage a push may have been missed.
         shown = self._locks[new.lock_id].is_locked
@@ -723,14 +728,19 @@ class KevoApi:
             and started - pushed < RECENT_PUSH
             and new.is_locked != shown
         ):
-            keep |= BOLT_FIELDS
+            keep |= POSITION_FIELDS
             self._check_later(self._locks[new.lock_id])
+        # A command is only done once the position that's shown says so.
+        position = shown if keep >= POSITION_FIELDS else new.is_locked
+        watch = self._command_watches.get(new.lock_id)
+        if watch and watch.target is not None and position != watch.target:
+            keep |= COMMAND_FIELDS
         return keep
 
     def _bump(self, lock: KevoLock, group: frozenset[str]) -> None:
         key = (lock.lock_id, group)
         self._push_revisions[key] = self._push_revisions.get(key, 0) + 1
-        if group is BOLT_FIELDS:
+        if group is POSITION_FIELDS:
             self._position_pushed[lock.lock_id] = time.monotonic()
 
     @staticmethod
@@ -783,7 +793,7 @@ class KevoApi:
         The last pushed position may be from before the command, so showing
         that could report an open door as locked.
         """
-        key = (lock.lock_id, BOLT_FIELDS)
+        key = (lock.lock_id, POSITION_FIELDS)
         revision = self._push_revisions.get(key, 0)
         known, again = False, True
         try:
@@ -936,8 +946,9 @@ class KevoApi:
         if "boltState" in body:  # absent: position unchanged
             bolt = body["boltState"]
             valid = isinstance(bolt, int) and not isinstance(bolt, bool)
-            _apply_bolt_state(lock, bolt if valid else None)
-            self._bump(lock, BOLT_FIELDS)
+            if _apply_bolt_state(lock, bolt if valid else None):
+                self._bump(lock, POSITION_FIELDS)
+            self._bump(lock, JAM_FIELDS)
         command = body.get("command")
         if isinstance(command, dict):
             _apply_command_state(lock, command)

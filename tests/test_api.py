@@ -473,7 +473,7 @@ class RoutedSession:
             if isinstance(item, Exception):
                 raise item
             return item
-        if url.endswith("/connect/token"):
+        if url.endswith("/connect/token") and self.tokens:
             return self.tokens.popleft()
         raise ScriptError(f"unexpected request {method} {url}")
 
@@ -1699,4 +1699,51 @@ async def test_second_look_remembers_the_command() -> None:
     client._stop_watching("a")
     await client._resolve_command(lock, target)
     assert lock.is_locked is None
+    await client.close()
+
+
+async def test_jam_without_a_position_does_not_protect_the_old_one() -> None:
+    """Jammed says nothing about where the bolt is, so the snapshot counts."""
+    client = connected_client(RoutedSession([snap("Unlocked")], []))
+    lock = KevoLock("a", "A", None, None, 50, True, False)
+    client._locks = {"a": lock}
+    client._connected = True
+    client.process_message(_msg(lockId="a", boltState=kevo.BOLT_JAMMED))
+    assert (lock.is_locked, lock.is_jammed) == (True, True)
+    await client.get_locks()
+    assert lock.is_locked is False
+    await client.close()
+
+
+async def test_jam_during_a_failed_check_leaves_the_position_unknown() -> None:
+    """A jam that arrives meanwhile doesn't confirm the position either."""
+    client = connected_client(RoutedSession([], []))
+    lock = KevoLock("a", "A", None, None, 50, True, False)
+    client._locks = {"a": lock}
+
+    async def failing_get_locks() -> None:
+        client.process_message(_msg(lockId="a", boltState=kevo.BOLT_JAMMED))
+        raise KevoConnectionError("x")
+
+    with patch.object(client, "get_locks", failing_get_locks):
+        await client._resolve_command(lock, False)
+    assert (lock.is_locked, lock.is_jammed) == (None, True)
+    await client.close()
+
+
+async def test_command_is_not_done_while_the_old_position_is_shown() -> None:
+    """An unlock stays "unlocking" when a fresh "locked" push is kept."""
+    client = connected_client(RoutedSession([snap("Unlocked")], []))
+    lock = KevoLock("a", "A", None, None, 50, True, False)
+    client._locks = {"a": lock}
+    client._connected = True
+    client.process_message(
+        _msg(
+            lockId="a",
+            boltState=kevo.BOLT_LOCKED,
+            command={"status": kevo.COMMAND_PROCESSING, "type": kevo.BOLT_UNLOCKED},
+        )
+    )
+    await client.get_locks()  # for another lock, say
+    assert (lock.is_locked, lock.is_unlocking) == (True, True)
     await client.close()

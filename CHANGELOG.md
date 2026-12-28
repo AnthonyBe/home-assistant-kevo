@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.2.0b1
+## 2.2.0b2
 
 ### Fixed
 - Deselecting a lock removes its device with `async_remove_device`. The call
@@ -18,6 +18,11 @@
   command and each new connection, the integration asks for the position again.
   After a command it shows "unknown" if Kevo doesn't answer. A reconnect during
   a command no longer shows the position from before it.
+- A lock no longer briefly shows its old position when it jams, or when another
+  lock is checked during a command (since 2.2.0b1).
+- Set-ups that began with 1.x sent Kevo a device ID made from a hash of the
+  password. The update replaces it with a random one. Set-ups made with 2.x
+  already have a random one, and keep it.
 - A battery level that isn't a number shows as unknown instead of preventing the
   battery sensor from being added.
 
@@ -26,6 +31,10 @@
   for how long. The log entry about a lost connection gives the reason.
 - Tests fail if Home Assistant reports deprecated or blocking use by this
   integration.
+- The README explains how a lock change reaches Home Assistant, how long that
+  takes, and why very quick turns by hand may not show up.
+- Added a security policy (`SECURITY.md`), and pinned the GitHub Actions to
+  exact versions.
 - Riskier changes are published as a beta first. The README explains how to get
   betas; without that, you stay on normal releases.
 - Development: added `CONTRIBUTING.md`, a pull request template, one command

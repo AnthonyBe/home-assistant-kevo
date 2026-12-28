@@ -118,27 +118,55 @@ async def test_websocket_auth_failure_starts_reauth(
     assert [f["context"]["source"] for f in flows] == [SOURCE_REAUTH]
 
 
-async def test_legacy_entry_is_migrated(
-    hass: HomeAssistant, mock_api: ApiMocks
+RANDOM_ID = "8f14e45f-ceea-467f-a0f6-6f1d3c4b5a69"
+
+
+def _hashed(password: str) -> str:
+    """Return the device id that 1.x made from a password."""
+    return str(uuid.UUID(bytes=hashlib.md5(password.encode()).digest()))
+
+
+@pytest.mark.parametrize(
+    ("minor_version", "device_id", "kept"),
+    [
+        (1, None, False),  # 1.x didn't store it
+        (2, _hashed("secret"), False),  # stored by 2.0 to 2.2.0b1
+        (2, _hashed("older password"), False),
+        (2, RANDOM_ID, True),  # set up with 2.x
+        # A hash that happens to look like a random id (password "88").
+        (2, _hashed("88"), False),
+    ],
+)
+async def test_migration_replaces_a_device_id_made_from_the_password(
+    hass: HomeAssistant,
+    mock_api: ApiMocks,
+    minor_version: int,
+    device_id: str | None,
+    kept: bool,
 ) -> None:
-    """A 1.x entry gets a persisted device id (same as 1.x derived) and unique id."""
+    """Kevo no longer gets a hash of the password; random ids stay the same."""
+    data = {
+        CONF_USERNAME: "me@example.com",
+        CONF_PASSWORD: "88" if device_id == _hashed("88") else "secret",
+        CONF_LOCKS: [FRONT],
+    }
+    if device_id is not None:
+        data[CONF_DEVICE_ID] = device_id
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="me@example.com",
         version=1,
-        minor_version=1,
-        data={
-            CONF_USERNAME: "me@example.com",
-            CONF_PASSWORD: "secret",
-            CONF_LOCKS: [FRONT],
-        },
+        minor_version=minor_version,
+        data=data,
     )
     await _setup(hass, entry)
     assert entry.state is ConfigEntryState.LOADED
-    assert entry.minor_version == 2
-    expected = uuid.UUID(bytes=hashlib.md5(b"secret").digest())
-    assert entry.data[CONF_DEVICE_ID] == str(expected)
-    assert mock_api.api._device_id == expected
+    assert entry.minor_version == 3
+    new = entry.data[CONF_DEVICE_ID]
+    assert (new == device_id) is kept
+    assert uuid.UUID(new).version == 4
+    assert new not in (_hashed("secret"), _hashed("88"))
+    assert mock_api.api._device_id == uuid.UUID(new)
     assert entry.unique_id == USER_ID
     # 1.x stored the lock choice in data only.
     assert [lk.lock_id for lk in entry.runtime_data.locks] == [FRONT]
