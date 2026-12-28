@@ -100,6 +100,8 @@ MAX_RECONNECT_DELAY = 60
 SIGN_IN_INTERVAL = 300
 # A command normally finishes within about 10 seconds.
 COMMAND_TIMEOUT = 60
+# Kevo's REST answers may lag behind its pushes by a moment.
+RECENT_PUSH = 10
 RECENT_OUTAGES = 20
 _URL_SAFE = "!~*'()"
 
@@ -352,6 +354,7 @@ class KevoApi:
         # Per lock and field group: count of websocket pushes that set it.
         # get_locks() keeps any group pushed while its request was in flight.
         self._push_revisions: dict[tuple[str, frozenset[str]], int] = {}
+        self._position_pushed: dict[str, float] = {}  # when, per lock
         self._lock_added_callbacks: list[Callable[[KevoLock], None]] = []
         self._lock_callbacks: list[Callable[[KevoLock], None]] = []
         self._connection_callbacks: list[Callable[[bool], None]] = []
@@ -703,11 +706,27 @@ class KevoApi:
         if watch is not None and new.is_locked != watch.lock:
             # Not there yet, or the snapshot is from before the command.
             keep |= {"is_locking", "is_unlocking"}
+        # While connected, a push from just now beats a snapshot that disagrees;
+        # the check settles it. After an outage a push may have been missed.
+        shown = self._locks[new.lock_id].is_locked
+        pushed = self._position_pushed.get(new.lock_id)
+        if (
+            self._connected
+            and pushed is not None
+            and time.monotonic() - pushed < RECENT_PUSH
+            and shown is not None
+            and new.is_locked != shown
+        ):
+            keep |= POSITION_FIELDS
+            if watch is None:
+                self._watch_command(self._locks[new.lock_id], shown)
         return keep
 
     def _bump(self, lock: KevoLock, group: frozenset[str]) -> None:
         key = (lock.lock_id, group)
         self._push_revisions[key] = self._push_revisions.get(key, 0) + 1
+        if group is POSITION_FIELDS:
+            self._position_pushed[lock.lock_id] = time.monotonic()
 
     @staticmethod
     def _call[T](callbacks: list[Callable[[T], None]], value: T) -> None:
@@ -771,8 +790,8 @@ class KevoApi:
         lock.is_locking = lock.is_unlocking = False
         if not known and self._push_revisions.get(key, 0) == revision:
             lock.is_locked = None
-            if again and not self._closing:
-                self._watch_command(lock, target_locked)
+        if not known and again and not self._closing:
+            self._watch_command(lock, target_locked)
         self._notify(lock)
 
     def _stop_watching_commands(self) -> None:
@@ -788,7 +807,7 @@ class KevoApi:
                 f"/api/v2/users/{self._user_id}/locks/{lock_id}/commands",
                 {"command": command},
             )
-        except KevoConnectionError:
+        except KevoConnectionError, asyncio.CancelledError:
             # Kevo may have acted on it all the same.
             self._watch_sent_command(lock_id, command)
             raise

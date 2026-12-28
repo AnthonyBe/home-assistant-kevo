@@ -1304,11 +1304,11 @@ async def test_command_without_a_result_asks_for_the_position(
     client._locks = {"a": lock}
     seen: list[tuple[bool, bool | None]] = []
     client.register_lock_callback(lambda lk: seen.append((lk.is_locking, lk.is_locked)))
-    with patch.object(kevo, "COMMAND_TIMEOUT", 0.02):
-        client.process_message(_locking())
-        await asyncio.sleep(0.03)
+    client.process_message(_locking())
+    client._stop_watching("a")
+    await client._resolve_command(lock, True)
     assert seen[0] == (True, False)
-    assert (False, expected) in seen
+    assert seen[-1] == (False, expected)
     # Without an answer it keeps asking.
     assert ("a" in client._command_watches) is (expected is None)
     await client.close()
@@ -1328,6 +1328,8 @@ async def test_late_result_wins_over_the_check() -> None:
     with patch.object(client, "get_locks", failing_get_locks):
         await client._resolve_command(lock, True)
     assert (lock.is_locking, lock.is_locked) == (False, True)
+    assert "a" in client._command_watches  # the check itself failed: once more
+    await client.close()
 
 
 async def test_check_leaves_a_newer_command_alone() -> None:
@@ -1440,11 +1442,17 @@ async def test_result_of_an_earlier_command_does_not_end_the_check(
     assert lock.is_locked is False
 
 
-async def test_unanswered_command_is_checked_too() -> None:
-    """Kevo can act on a command and still not answer in time."""
-    client, _ = await logged_in(nonce(), TimeoutError())
+@pytest.mark.parametrize(
+    "error", [KevoConnectionError("no answer"), asyncio.CancelledError()]
+)
+async def test_unanswered_command_is_checked_too(error: BaseException) -> None:
+    """Kevo can act on a command although nobody waited for its answer."""
+    client = connected_client(RoutedSession([], []))
     client._locks = {"a": KevoLock("a", "A", None, None, 50, True, False)}
-    with pytest.raises(KevoConnectionError):
+    with (
+        patch.object(client, "_api_request", side_effect=error),
+        pytest.raises(type(error)),
+    ):
         await client.unlock("a")
     assert client._command_watches["a"].lock is False
     await client.close()
@@ -1469,7 +1477,7 @@ async def test_unexpected_error_during_the_check(
     with patch.object(client, "get_locks", side_effect=RuntimeError("secret")):
         await client._resolve_command(lock, True)
     assert (lock.is_locking, lock.is_locked) == (False, None)
-    await client.close()
+    assert client._command_watches == {}
     assert "RuntimeError" in caplog.text
     assert "secret" not in caplog.text
 
@@ -1570,3 +1578,28 @@ async def test_refused_connection_gets_another_token(status: int) -> None:
     with patch.object(kevo.asyncio, "sleep"):
         await client.run_websocket()
     assert not session.tokens
+
+
+@pytest.mark.parametrize(
+    ("connected", "age", "locked"),
+    [
+        (True, 0, False),  # the snapshot lags behind the push
+        (True, 11, True),  # an old push says nothing about now
+        (False, 0, True),  # a reconnect: a newer push may have been missed
+    ],
+)
+async def test_recent_push_beats_a_snapshot_that_disagrees(
+    connected: bool, age: float, locked: bool
+) -> None:
+    """Someone opens the door just as a check for another lock is running."""
+    client = connected_client(RoutedSession([snap("Locked")], []))
+    lock = KevoLock("a", "A", None, None, 50, True, False)
+    client._locks = {"a": lock}
+    client._connected = connected
+    client.process_message(_msg(lockId="a", boltState=kevo.BOLT_UNLOCKED))
+    client._position_pushed["a"] -= age
+    await client.get_locks()
+    assert lock.is_locked is locked
+    # Whichever is right, it's checked once more.
+    assert ("a" in client._command_watches) is (not locked)
+    await client.close()
