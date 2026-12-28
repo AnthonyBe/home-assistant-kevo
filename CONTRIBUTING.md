@@ -105,10 +105,12 @@ Publish a beta first when a change needs real locks to prove it: signing in,
 the connection, lock state or commands. Other changes can go straight to a
 normal release.
 
-- Number them `x.y.zb1`, `x.y.zb2` and so on. Every beta needs its own number,
-  and the tag must match `manifest.json`, or the Marketplace can't offer it.
+- Number them `x.y.zb1`, `x.y.zb2` and so on. Every beta needs its own number.
+  The tag must match `manifest.json`: the Marketplace goes by the tag, and
+  doesn't warn you if they differ.
 - Follow the steps above, and select **Set as a pre-release** on GitHub. If you
-  forget, everyone gets the beta.
+  forget, everyone gets the beta. Leave it clear for the normal release, or
+  most people never get that one.
 - Use one changelog section for the whole version. While a beta is out, add new
   entries to that section and rename its heading for the next beta, and to
   `x.y.z` for the normal release.
