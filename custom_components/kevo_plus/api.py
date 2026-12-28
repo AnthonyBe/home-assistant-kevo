@@ -38,8 +38,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass, fields
+from dataclasses import asdict, dataclass, fields
+from datetime import UTC, datetime
 import hashlib
 import hmac
 import html
@@ -49,6 +51,7 @@ import math
 import re
 import secrets
 import time
+import traceback
 from typing import Any
 from urllib.parse import parse_qs, quote, urljoin, urlparse
 import uuid
@@ -90,7 +93,14 @@ COMMAND_DELIVERED = 7
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=30)
 TOKEN_REFRESH_MARGIN = 100  # seconds before expiry to refresh
 WS_HEARTBEAT = 10
-MAX_RECONNECT_DELAY = 240
+WS_CONNECT_TIMEOUT = 30  # aiohttp would wait up to 5 minutes for an answer
+MAX_RECONNECT_DELAY = 60
+# How long to wait before sending the saved password again, so that a problem at
+# Kevo can't turn into a stream of sign-ins that locks the account.
+SIGN_IN_INTERVAL = 300
+# A command normally finishes within about 10 seconds.
+COMMAND_TIMEOUT = 60
+RECENT_OUTAGES = 20
 _URL_SAFE = "!~*'()"
 
 
@@ -108,6 +118,18 @@ class KevoPermissionError(KevoError):
 
 class KevoConnectionError(KevoError):
     """The Kevo cloud could not be reached or answered unexpectedly."""
+
+
+@dataclass
+class KevoOutage:
+    """One period without a push connection, for diagnostics."""
+
+    started: str
+    reason: str
+    connected_for: int  # seconds connected before it; 0 if never
+    lasted: int | None = None  # seconds; None while it's still going on
+    failed_retries: int = 0
+    last_error: str | None = None
 
 
 @dataclass
@@ -155,7 +177,7 @@ class KevoLock:
             name=data["name"],
             firmware=data.get("firmwareVersion"),
             brand=data.get("brand"),
-            battery_level=data.get("batteryLevel"),
+            battery_level=parse_battery(data.get("batteryLevel")),
             is_locked=_REST_LOCKED.get(state),
             is_jammed=state in ("BoltJam", "UnlockedBoltJam", "LockedBoltJam"),
         )
@@ -176,6 +198,17 @@ _REST_LOCKED: dict[Any, bool] = {
 }
 
 
+def parse_battery(value: Any) -> int | None:
+    """Return a battery level in percent, or None if it isn't a usable number."""
+    if (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    ):
+        return max(0, min(100, int(value)))
+    return None
+
+
 def generate_pkce_pair() -> tuple[str, str]:
     """Return an RFC 7636 (verifier, S256 challenge) pair."""
     verifier = secrets.token_urlsafe(96)[:128]
@@ -190,7 +223,7 @@ def decode_jwt_payload(token: str) -> dict[str, Any]:
         payload = token.split(".")[1]
         payload += "=" * (-len(payload) % 4)
         claims = json.loads(base64.urlsafe_b64decode(payload))
-    except (IndexError, ValueError) as err:
+    except (AttributeError, IndexError, TypeError, ValueError) as err:
         raise KevoConnectionError("Malformed identity token") from err
     if not isinstance(claims, dict) or not isinstance(claims.get("sub"), str):
         raise KevoConnectionError("Identity token has no subject")
@@ -246,9 +279,19 @@ def describe_error(err: BaseException) -> str:
     return f"{type(err).__name__} (HTTP {status})" if status else type(err).__name__
 
 
+def describe_unexpected(err: BaseException) -> str:
+    """Describe an error that nothing expected, with where it happened."""
+    frames = traceback.extract_tb(err.__traceback__)
+    where = f" in {frames[-1].name}, line {frames[-1].lineno}" if frames else ""
+    return f"{describe_error(err)}{where}"
+
+
 def websocket_verification(cnonce: str, snonce: str) -> str:
     """Sign the nonces as required to open the websocket."""
-    message = base64.b64decode(snonce) + base64.b64decode(cnonce)
+    try:
+        message = base64.b64decode(snonce) + base64.b64decode(cnonce)
+    except ValueError as err:
+        raise KevoConnectionError("Malformed server nonce") from err
     sign = hmac.new(base64.b64decode(CLIENT_SECRET), message, hashlib.sha512)
     return base64.b64encode(sign.digest()).decode()
 
@@ -293,6 +336,8 @@ class KevoApi:
         self._refresh_token: str | None = None
         self._expires_at = 0.0
         self._user_id: str | None = None
+        self._credentials: tuple[str, str] | None = None
+        self._password_sent: float | None = None
         self._token_lock = asyncio.Lock()
         self._fetch_lock = asyncio.Lock()
         self._locks: dict[str, KevoLock] = {}
@@ -307,6 +352,12 @@ class KevoApi:
         self._was_connected = False
         self._closing = False
         self._attempts = 0
+        self._connected_at = 0.0
+        self._outage_began = 0.0
+        self._outage_count = 0
+        self._outages: deque[KevoOutage] = deque(maxlen=RECENT_OUTAGES)
+        self._command_timers: dict[str, asyncio.TimerHandle] = {}
+        self._command_tasks: set[asyncio.Task[None]] = set()
 
     @property
     def user_id(self) -> str | None:
@@ -317,6 +368,14 @@ class KevoApi:
     def connected(self) -> bool:
         """Return whether the push websocket is connected."""
         return self._connected
+
+    def connection_report(self) -> dict[str, Any]:
+        """Return the connection history since setup, without personal data."""
+        return {
+            "connected": self._connected,
+            "outages": self._outage_count,
+            "recent_outages": [asdict(outage) for outage in self._outages],
+        }
 
     # ------------------------------------------------------------------ HTTP
 
@@ -337,6 +396,15 @@ class KevoApi:
             raise KevoConnectionError(
                 f"Error talking to Kevo: {describe_error(err)}"
             ) from err
+        except (LookupError, UnicodeError) as err:
+            raise KevoConnectionError("Unreadable answer from Kevo") from err
+
+    @staticmethod
+    def _location(headers: Any) -> str:
+        location = headers.get("Location")
+        if not isinstance(location, str):
+            raise KevoConnectionError("Redirect without an address")
+        return location
 
     @staticmethod
     def _expect(status: int, *allowed: int) -> None:
@@ -365,12 +433,12 @@ class KevoApi:
                 else data.get("refresh_token", self._refresh_token)
             )
             id_token = data["id_token"] if not refresh else data.get("id_token")
-        except (KeyError, TypeError, ValueError) as err:
+        except (AttributeError, KeyError, TypeError, ValueError) as err:
             raise KevoConnectionError("Incomplete token response") from err
         user_id = decode_jwt_payload(id_token)["sub"] if id_token else self._user_id
-        if refresh and self._user_id is not None and user_id != self._user_id:
-            # A refreshed session must stay bound to the same account.
-            raise KevoAuthError("Token refresh returned a different account")
+        if self._user_id is not None and user_id != self._user_id:
+            # A renewed session must stay bound to the same account.
+            raise KevoAuthError("Kevo returned a different account")
         self._access_token = access_token
         self._expires_at = expires_at
         self._refresh_token = refresh_token
@@ -415,7 +483,7 @@ class KevoApi:
         self._expect(status, 302)
 
         status, _, body = await self._request(
-            "GET", urljoin(LOGIN_URL_BASE, headers["Location"])
+            "GET", urljoin(LOGIN_URL_BASE, self._location(headers))
         )
         self._expect(status, 200)
         token_match = re.search(
@@ -427,6 +495,7 @@ class KevoApi:
         if token_match is None or client_match is None:
             raise KevoConnectionError("Kevo login page format not recognised")
 
+        self._password_sent = time.monotonic()
         status, headers, _ = await self._request(
             "POST",
             f"{LOGIN_URL_BASE}/account/login",
@@ -443,7 +512,7 @@ class KevoApi:
             # The login form was rendered again: credentials were rejected.
             raise KevoAuthError("Invalid credentials")
         self._expect(status, 302)
-        location = headers["Location"]
+        location = self._location(headers)
         if location == INVALID_LOGIN_URL:
             raise KevoAuthError("Invalid credentials")
 
@@ -451,7 +520,7 @@ class KevoApi:
             "GET", urljoin(LOGIN_URL_BASE, location)
         )
         self._expect(status, 302)
-        fragment = urlparse(urlparse(headers["Location"]).fragment)
+        fragment = urlparse(urlparse(self._location(headers)).fragment)
         codes = parse_qs(fragment.query).get("code")
         if not codes:
             raise KevoConnectionError("No authorisation code returned")
@@ -472,6 +541,26 @@ class KevoApi:
             raise KevoAuthError("Authorisation code rejected")
         self._expect(status, 200)
         self._store_tokens(self._json(body))
+        self._credentials = (username, password)
+
+    async def _sign_in_again(self) -> None:
+        """Start a new session with the credentials that worked before.
+
+        Kevo sessions end: refresh tokens expire, and one can be used up by a
+        refresh whose answer never arrived. The user only has to step in when
+        Kevo rejects the password itself (KevoAuthError from login).
+        """
+        if self._credentials is None:
+            raise KevoAuthError("Refresh token rejected")
+        if (
+            self._password_sent is not None
+            and time.monotonic() - self._password_sent < SIGN_IN_INTERVAL
+        ):
+            raise KevoConnectionError("Session rejected soon after signing in")
+        _LOGGER.debug("Kevo ended the session, signing in again")
+        # The same start as at setup; the session belongs to this client alone.
+        self._session.cookie_jar.clear()
+        await self.login(*self._credentials)
 
     async def _ensure_token(self, force: bool = False) -> None:
         """Refresh the access token if it is about to expire."""
@@ -491,7 +580,8 @@ class KevoApi:
                 },
             )
             if status in (400, 401):
-                raise KevoAuthError("Refresh token rejected")
+                await self._sign_in_again()
+                return
             self._expect(status, 200)
             self._store_tokens(self._json(body), refresh=True)
 
@@ -549,7 +639,7 @@ class KevoApi:
         data = await self._api_request("GET", f"/api/v2/users/{self._user_id}/locks")
         try:
             fetched = [KevoLock.from_api(item) for item in data["locks"]]
-        except (KeyError, TypeError) as err:
+        except (AttributeError, KeyError, TypeError) as err:
             raise KevoConnectionError("Unexpected locks response") from err
         locks: list[KevoLock] = []
         changed: list[KevoLock] = []
@@ -571,6 +661,7 @@ class KevoApi:
             before = current.state_key()
             current.update_from(new, keep=keep)
             current.available = True
+            self._watch_command(current)
             if current.state_key() != before:
                 changed.append(current)
             locks.append(current)
@@ -584,21 +675,75 @@ class KevoApi:
         for lock in changed:
             self._notify(lock)
         for lock in added:
-            for callback in list(self._lock_added_callbacks):
-                callback(lock)
+            self._call(self._lock_added_callbacks, lock)
         return locks
 
     def _bump(self, lock: KevoLock, group: frozenset[str]) -> None:
         key = (lock.lock_id, group)
         self._push_revisions[key] = self._push_revisions.get(key, 0) + 1
 
-    def _notify(self, lock: KevoLock) -> None:
-        for callback in list(self._lock_callbacks):
+    @staticmethod
+    def _call[T](callbacks: list[Callable[[T], None]], value: T) -> None:
+        for callback in list(callbacks):
             try:
-                callback(lock)
+                callback(value)
             except Exception:
                 # A failing listener must not end the push connection.
-                _LOGGER.exception("Error in Kevo lock update listener")
+                _LOGGER.exception("Error in Kevo update listener")
+
+    def _notify(self, lock: KevoLock) -> None:
+        self._call(self._lock_callbacks, lock)
+
+    def _watch_command(self, lock: KevoLock, *, restart: bool = False) -> None:
+        """Find out where the bolt is if Kevo never says how a command ended.
+
+        Home Assistant shows locking/unlocking instead of the bolt position, so
+        a missing message would hide that a door is unlocked.
+        """
+        busy = lock.is_locking or lock.is_unlocking
+        if (not busy or restart) and (
+            timer := self._command_timers.pop(lock.lock_id, None)
+        ):
+            timer.cancel()
+        if busy and restart:
+            self._command_timers[lock.lock_id] = asyncio.get_running_loop().call_later(
+                COMMAND_TIMEOUT, self._command_timed_out, lock
+            )
+
+    def _command_timed_out(self, lock: KevoLock) -> None:
+        _LOGGER.debug("No result for the last command to %s", lock.lock_id)
+        self._command_timers.pop(lock.lock_id, None)
+        task = asyncio.get_running_loop().create_task(self._resolve_command(lock))
+        self._command_tasks.add(task)
+        task.add_done_callback(self._command_tasks.discard)
+
+    async def _resolve_command(self, lock: KevoLock) -> None:
+        """Ask Kevo for the position; without an answer it's unknown.
+
+        The last pushed position may be from before the command, so showing
+        that could report an open door as locked.
+        """
+        revision = self._push_revisions.get((lock.lock_id, POSITION_FIELDS), 0)
+        known = False
+        try:
+            await self.get_locks()
+            known = True
+        except KevoError as err:
+            _LOGGER.debug("Can't check the position of %s: %s", lock.lock_id, err)
+        if lock.lock_id in self._command_timers:
+            return  # a newer command is being watched
+        lock.is_locking = lock.is_unlocking = False
+        pushed = self._push_revisions.get((lock.lock_id, POSITION_FIELDS), 0)
+        if not known and pushed == revision:
+            lock.is_locked = None
+        self._notify(lock)
+
+    def _stop_watching_commands(self) -> None:
+        for timer in self._command_timers.values():
+            timer.cancel()
+        self._command_timers.clear()
+        for task in self._command_tasks:
+            task.cancel()
 
     async def _send_command(self, lock_id: str, command: int) -> None:
         await self._api_request(
@@ -638,21 +783,44 @@ class KevoApi:
         self._connection_callbacks.append(callback)
         return lambda: self._connection_callbacks.remove(callback)
 
-    def _set_connected(self, connected: bool) -> None:
+    def _record_failure(self, reason: str) -> None:
+        """Note why the connection ended, or why a retry failed."""
+        now = time.monotonic()
+        if self._outages and self._outages[-1].lasted is None:
+            outage = self._outages[-1]
+            outage.failed_retries += 1
+            outage.last_error = reason
+            return
+        self._outage_count += 1
+        self._outage_began = now
+        self._outages.append(
+            KevoOutage(
+                started=datetime.now(UTC).isoformat(timespec="seconds"),
+                reason=reason,
+                connected_for=round(now - self._connected_at) if self._connected else 0,
+            )
+        )
+
+    def _set_connected(self, connected: bool, reason: str = "stopped") -> None:
         if connected and self._closing:
             return  # close() was called: never become available again
         if connected == self._connected:
             return
         self._connected = connected
+        if connected:
+            self._connected_at = time.monotonic()
+            if self._outages and self._outages[-1].lasted is None:
+                self._outages[-1].lasted = round(
+                    self._connected_at - self._outage_began
+                )
         if not self._closing:
             # Log transitions once (not every retry), per HA guidelines.
             if connected and self._was_connected:
                 _LOGGER.info("Reconnected to the Kevo cloud")
             elif not connected:
-                _LOGGER.info("Lost connection to the Kevo cloud, retrying")
+                _LOGGER.info("Lost connection to the Kevo cloud: %s", reason)
         self._was_connected = True
-        for callback in list(self._connection_callbacks):
-            callback(connected)
+        self._call(self._connection_callbacks, connected)
 
     # ------------------------------------------------------------- websocket
 
@@ -679,13 +847,8 @@ class KevoApi:
         if lock is None:
             return
 
-        battery = body.get("batteryLevel")
-        if (
-            isinstance(battery, (int, float))
-            and not isinstance(battery, bool)
-            and math.isfinite(battery)
-        ):
-            lock.battery_level = max(0, min(100, int(battery)))
+        if (battery := parse_battery(body.get("batteryLevel"))) is not None:
+            lock.battery_level = battery
             self._bump(lock, BATTERY_FIELDS)
         if "boltState" in body:  # absent: position unchanged
             bolt = body["boltState"]
@@ -696,6 +859,7 @@ class KevoApi:
         if isinstance(command, dict):
             _apply_command_state(lock, command)
             self._bump(lock, POSITION_FIELDS)
+            self._watch_command(lock, restart=True)
 
         self._notify(lock)
 
@@ -713,15 +877,19 @@ class KevoApi:
         query = "".join(f"{k}={quote(v, safe=_URL_SAFE)}&" for k, v in params.items())
         return URL(f"{WS_URL_BASE}/v3/web/{self._user_id}?{query}", encoded=True)
 
-    async def _websocket_session(self) -> None:
-        """Connect once and process messages until the socket closes."""
+    async def _websocket_session(self) -> str:
+        """Connect once and process messages; return why the socket closed."""
         await self._ensure_token()
         url = await self._websocket_url()
-        async with self._session.ws_connect(
-            url,
-            heartbeat=WS_HEARTBEAT,
-            headers={"User-Agent": BROWSER_USER_AGENT},
-        ) as ws:
+        async with (
+            asyncio.timeout(WS_CONNECT_TIMEOUT) as limit,
+            self._session.ws_connect(
+                url,
+                heartbeat=WS_HEARTBEAT,
+                headers={"User-Agent": BROWSER_USER_AGENT},
+            ) as ws,
+        ):
+            limit.reschedule(None)  # only for connecting
             self._ws = ws
             _LOGGER.debug("Connected to Kevo websocket")
             # Events may have been missed since the last snapshot (setup, or
@@ -730,7 +898,7 @@ class KevoApi:
             # stay unavailable and the backoff retries both.
             await self.get_locks()
             if self._closing:
-                return
+                return "stopped"
             self._set_connected(True)
             self._attempts = 0  # only a fully restored session resets backoff
             async for msg in ws:
@@ -740,6 +908,9 @@ class KevoApi:
                     self.process_message(msg.data.decode(errors="replace"))
                 elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
                     break
+            if (error := ws.exception()) is not None:
+                return f"Connection failed: {describe_error(error)}"
+            return f"Closed with code {ws.close_code}"
 
     async def run_websocket(
         self, on_auth_failed: Callable[[], None] | None = None
@@ -756,36 +927,50 @@ class KevoApi:
         finally:
             # Covers task cancellation (entry unload, shutdown) as well.
             self._ws = None
+            self._stop_watching_commands()
             self._set_connected(False)
 
     async def _run_websocket_loop(
         self, on_auth_failed: Callable[[], None] | None
     ) -> None:
+        unexpected: str | None = None
         while not self._closing:
             try:
-                await self._websocket_session()
-            except KevoAuthError:
+                reason = await self._websocket_session()
+            except KevoAuthError as err:
                 _LOGGER.debug("Kevo credentials rejected while reconnecting")
-                self._set_connected(False)
+                self._record_failure(str(err))
+                self._set_connected(False, str(err))
                 if on_auth_failed is not None:
                     on_auth_failed()
                 return
             except KevoError as err:
-                _LOGGER.debug("Kevo websocket error: %s", err)
+                reason = str(err)
             except (aiohttp.ClientError, TimeoutError) as err:
-                _LOGGER.debug("Kevo websocket error: %s", describe_error(err))
+                reason = describe_error(err)
+            except Exception as err:  # noqa: BLE001
+                # Ending here would leave the locks unavailable until a reload.
+                # Not logged with its message, which could contain the token.
+                reason = f"Unexpected {describe_unexpected(err)}"
+                if reason != unexpected:  # once, not on every retry
+                    _LOGGER.error("Error in the Kevo connection: %s", reason)
+                unexpected = reason
             finally:
                 self._ws = None
 
-            self._set_connected(False)
+            _LOGGER.debug("Kevo websocket ended: %s", reason)
             if self._closing:
+                self._set_connected(False)
                 break
+            self._record_failure(reason)
+            self._set_connected(False, reason)
             self._attempts += 1
             await asyncio.sleep(min(2**self._attempts, MAX_RECONNECT_DELAY))
 
     async def close(self) -> None:
         """Stop the websocket loop and close the socket."""
         self._closing = True
+        self._stop_watching_commands()
         if self._ws is not None and not self._ws.closed:
             await self._ws.close()
         self._set_connected(False)

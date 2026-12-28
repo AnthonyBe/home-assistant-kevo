@@ -26,7 +26,7 @@ async def async_get_config_entry_diagnostics(
     }
     # runtime_data is only set once setup succeeded.
     if (data := getattr(entry, "runtime_data", None)) is not None:
-        diagnostics["websocket_connected"] = data.api.connected
+        diagnostics["connection"] = data.api.connection_report()
         diagnostics["locks"] = [
             async_redact_data(asdict(lock), LOCK_TO_REDACT) for lock in data.locks
         ]
