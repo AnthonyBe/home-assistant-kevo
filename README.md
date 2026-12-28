@@ -96,9 +96,9 @@ by key, from the Kevo app or from Home Assistant.
 
 ### How long a change takes
 
-**Allow roughly 10 to 20 seconds** for a change to show up. That's an estimate
-from a few tests on one system, not a limit. Home Assistant never talks to the
-lock itself, so every change makes this trip:
+**Allow about 20 seconds** for a change to show up, and now and then up to a
+minute. That's an estimate from a few tests on one system, not a limit. Home
+Assistant never talks to the lock itself, so every change makes this trip:
 
 ```text
 Turned by hand or key:
@@ -124,8 +124,10 @@ What we do know:
 - **From Home Assistant:** 8 and 14 seconds from the command to the result, in
   tests with 2.2.0b1. The lock shows as **locking** or **unlocking** once Kevo
   confirms that it has the command.
-- **By hand or key:** not measured, but it makes the same trip back. Nothing
-  shows until the message arrives, so the old position stays visible until then.
+- **By hand:** in six turns about a minute apart, five showed within 12 to 20
+  seconds at most, and one within 54 seconds at most. The turns were noted to the
+  minute, so the real delays may be shorter. Nothing shows until the message
+  arrives, so the old position stays visible until then.
 - **Very quick turns may never show up.** If you lock and unlock again soon
   after, Kevo may only report where the bolt ended up. On one system, a change
   of 6 seconds wasn't reported at all, while one of 18 seconds was. The limit
@@ -196,7 +198,7 @@ arrival, or alert when a battery drops below 20%.
   of those is down.
 - **Admin eKeys.** Locks shared with you as a standard (non-admin) eKey can't
   be controlled and fail with an error.
-- **Changes take a while.** Allow roughly 10 to 20 seconds, and very quick turns
+- **Changes take a while.** Allow about 20 seconds, sometimes up to a minute, and very quick turns
   may be missed; see [How long a change takes](#how-long-a-change-takes).
 - **No access history.** Who locked or unlocked a door, and eKey management,
   are not available; use the Kevo app for those.
