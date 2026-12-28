@@ -47,6 +47,22 @@ HACS).
 2. Install **Kevo Plus**.
 <!-- ha-marketplace:exclude-end -->
 
+### Betas
+
+Some versions are published as a beta first, such as 2.2.0b1, to try them on
+real locks. You only get them if you ask for them:
+
+1. Back up Home Assistant.
+2. Open **Kevo Plus** in the Marketplace and select **Include pre-releases** in
+   the ⋮ menu. The beta then shows up under **Settings → Updates**, but only
+   while it is newer than the latest normal release.
+3. Install it and restart Home Assistant.
+
+The normal release that follows replaces the beta. To leave earlier, clear
+**Include pre-releases** and restore the backup. Please report problems as an
+[issue](https://github.com/AnthonyBe/home-assistant-kevo/issues), with the
+version and the diagnostics.
+
 ## Set up
 
 1. Go to **Settings → Devices & services → Add integration → Kevo Plus**.

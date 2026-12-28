@@ -8,7 +8,8 @@ This integration is kept at a Platinum-equivalent standard (see
 1. **Branch** from `master`: `fix/...`, `feat/...`, `docs/...`, `ci/...`.
 2. **Change one thing.** Unrelated fixes get their own pull request.
 3. **Test it.** A fix needs a test that fails without it.
-4. **Update `CHANGELOG.md`** under `## Unreleased`, written for users.
+4. **Update `CHANGELOG.md`** under `## Unreleased` (or the current beta's
+   heading), written for users.
 5. **Run the checks** (below) until everything says `PASS`.
 6. **Open a pull request** and complete every section of the template.
 7. **Get two reviews.** First, a new sub-agent that did not write the change
@@ -97,3 +98,19 @@ who is affected and what they must do, in both the pull request and changelog.
    that changelog section as the notes.
 3. Update through the Marketplace on a real system. Confirm the integration
    loads and the log is clean.
+
+### Betas
+
+Publish a beta first when a change needs real locks to prove it: signing in,
+the connection, lock state or commands. Other changes can go straight to a
+normal release.
+
+- Number them `x.y.zb1`, `x.y.zb2` and so on. Every beta needs its own number,
+  and the tag must match `manifest.json`, or the Marketplace can't offer it.
+- Follow the steps above, and select **Set as a pre-release** on GitHub. If you
+  forget, everyone gets the beta.
+- Use one changelog section for the whole version. While a beta is out, add new
+  entries to that section and rename its heading for the next beta, and to
+  `x.y.z` for the normal release.
+- Lock and unlock a door from Home Assistant, turn it once by hand, and check
+  the outages in the diagnostics after a few days. Then publish `x.y.z`.
