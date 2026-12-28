@@ -798,8 +798,11 @@ class KevoApi:
         except Exception as err:  # noqa: BLE001
             _LOGGER.error("Error checking a lock: %s", describe_unexpected(err))
             again = False  # a bug won't fix itself, and would fill the log
-        if lock.lock_id in self._command_watches:
-            return  # a newer command is being watched
+        if (watch := self._command_watches.get(lock.lock_id)) is not None:
+            if watch.target is None and target is not None:
+                # Only a second look, but this command's outcome is still open.
+                self._watch_command(lock, target)
+            return  # otherwise a newer command is being watched
         lock.is_locking = lock.is_unlocking = False
         pushed = self._push_revisions.get(key, 0) != revision
         if not known and not pushed and target is not None:

@@ -1683,3 +1683,20 @@ async def test_failed_routine_check_keeps_the_position() -> None:
     assert lock.is_locked is True
     assert client._command_watches["a"].target is None
     await client.close()
+
+
+async def test_second_look_remembers_the_command() -> None:
+    """A fresh push postpones the check; a failure then still means unknown."""
+    client = connected_client(RoutedSession([snap("Unlocked"), FakeResponse(500)], []))
+    lock = KevoLock("a", "A", None, None, 50, True, False)
+    client._locks = {"a": lock}
+    client._connected = True
+    client.process_message(_msg(lockId="a", boltState=kevo.BOLT_LOCKED))
+    await client._resolve_command(lock, False)  # after an unlock
+    assert lock.is_locked is True  # the push wins for now
+    target = client._command_watches["a"].target
+    assert target is False
+    client._stop_watching("a")
+    await client._resolve_command(lock, target)
+    assert lock.is_locked is None
+    await client.close()

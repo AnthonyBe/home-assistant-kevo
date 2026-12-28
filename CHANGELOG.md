@@ -16,8 +16,8 @@
 - A lock no longer stays on "locking" or "unlocking", or shows its old position,
   when a message from Kevo about a command gets lost. A minute after each
   command and each new connection, the integration asks for the position again.
-  After a command it shows "unknown" if Kevo doesn't answer. A reconnect during a command no longer shows the position from before
-  it.
+  After a command it shows "unknown" if Kevo doesn't answer. A reconnect during
+  a command no longer shows the position from before it.
 - A battery level that isn't a number shows as unknown instead of preventing the
   battery sensor from being added.
 
