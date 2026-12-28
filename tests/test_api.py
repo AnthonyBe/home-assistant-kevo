@@ -300,6 +300,7 @@ async def test_process_message_command_progress() -> None:
         )
     )
     assert (lock.is_locking, lock.is_unlocking, lock.is_locked) == (False, False, True)
+    await client.close()
 
 
 @pytest.mark.parametrize(
@@ -1303,12 +1304,14 @@ async def test_command_without_a_result_asks_for_the_position(
     client._locks = {"a": lock}
     seen: list[tuple[bool, bool | None]] = []
     client.register_lock_callback(lambda lk: seen.append((lk.is_locking, lk.is_locked)))
-    with patch.object(kevo, "COMMAND_TIMEOUT", 0.01):
+    with patch.object(kevo, "COMMAND_TIMEOUT", 0.02):
         client.process_message(_locking())
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.03)
     assert seen[0] == (True, False)
-    assert seen[-1] == (False, expected)
-    assert client._command_watches == {}
+    assert (False, expected) in seen
+    # Without an answer it keeps asking.
+    assert ("a" in client._command_watches) is (expected is None)
+    await client.close()
 
 
 async def test_late_result_wins_over_the_check() -> None:
@@ -1323,7 +1326,7 @@ async def test_late_result_wins_over_the_check() -> None:
 
     lock.is_locking = True
     with patch.object(client, "get_locks", failing_get_locks):
-        await client._resolve_command(lock)
+        await client._resolve_command(lock, True)
     assert (lock.is_locking, lock.is_locked) == (False, True)
 
 
@@ -1337,7 +1340,7 @@ async def test_check_leaves_a_newer_command_alone() -> None:
         client.process_message(_locking())
 
     with patch.object(client, "get_locks", get_locks):
-        await client._resolve_command(lock)
+        await client._resolve_command(lock, True)
     assert lock.is_locking is True
     await client.close()
 
@@ -1347,7 +1350,7 @@ async def test_closing_stops_the_check() -> None:
     client = connected_client(RoutedSession([], []))
     lock = KevoLock("a", "A", None, None, 50, False, False)
     with patch.object(client, "get_locks", lambda: asyncio.sleep(3600)):
-        client._command_timed_out(lock)
+        client._check_command(lock, True)
         (task,) = client._command_checks.values()
         await asyncio.sleep(0)
         await client.close()
@@ -1355,8 +1358,8 @@ async def test_closing_stops_the_check() -> None:
     assert task.cancelled()
 
 
-async def test_command_watch_follows_the_command() -> None:
-    """Progress restarts the timer; a result or close() ends it."""
+async def test_command_watch_lasts_until_its_check() -> None:
+    """Progress restarts the timer, a result doesn't end it, close() does."""
     client = connected_client(RoutedSession([], []))
     client._locks = {"a": KevoLock("a", "A", None, None, 50, False, False)}
     client.process_message(_locking())
@@ -1364,27 +1367,19 @@ async def test_command_watch_follows_the_command() -> None:
     client.process_message(_locking(kevo.COMMAND_DELIVERED))
     second = client._command_watches["a"].timer
     assert first.cancelled()
-    assert not second.cancelled()
-    client.process_message(_locking(kevo.COMMAND_CANCELLED))
-    assert second.cancelled()
-    # A result without a position ends locking, but the check stays.
-    client.process_message(_locking())
-    client.process_message(
-        _msg(lockId="a", command={"status": kevo.COMMAND_COMPLETE, "type": 1})
-    )
+    client.process_message(_locking(kevo.COMMAND_COMPLETE))
     assert client._locks["a"].is_locking is False
-    third = client._command_watches["a"].timer
+    assert not second.cancelled()
     await client.close()
-    assert third.cancelled()
+    assert second.cancelled()
+    client._watch_sent_command("a", kevo.BOLT_LOCKED)
+    assert client._command_watches == {}  # nothing new after close()
 
 
 @pytest.mark.parametrize(
-    ("snapshot", "unlocking", "watched"),
-    [("Locked", True, True), ("Unlocked", False, False)],
+    ("snapshot", "unlocking"), [("Locked", True), ("Unlocked", False)]
 )
-async def test_snapshot_during_a_command(
-    snapshot: str, unlocking: bool, watched: bool
-) -> None:
+async def test_snapshot_during_a_command(snapshot: str, unlocking: bool) -> None:
     """A reconnect mid-unlock must not make the door look locked."""
     client = connected_client(RoutedSession([snap(snapshot)], []))
     lock = KevoLock("a", "A", None, None, 50, True, False)
@@ -1398,7 +1393,7 @@ async def test_snapshot_during_a_command(
     )
     await client.get_locks()
     assert lock.is_unlocking is unlocking
-    assert ("a" in client._command_watches) is watched
+    assert "a" in client._command_watches
     await client.close()
 
 
@@ -1416,16 +1411,52 @@ async def test_accepted_command_without_any_push_is_checked() -> None:
     assert lock.is_locked is False
 
 
-async def test_push_before_the_command_is_accepted_counts() -> None:
-    """The result can arrive before the answer to the request."""
+@pytest.mark.parametrize("during", [True, False])
+async def test_result_of_an_earlier_command_does_not_end_the_check(
+    during: bool,
+) -> None:
+    """Lock, then unlock; only the lock's result arrives. The door is open."""
+    client = connected_client(RoutedSession([snap("Unlocked")], []))
+    lock = KevoLock("a", "A", None, None, 50, False, False)
+    client._locks = {"a": lock}
+    locked = _msg(
+        lockId="a",
+        boltState=kevo.BOLT_LOCKED,
+        command={"status": kevo.COMMAND_COMPLETE, "type": kevo.BOLT_LOCKED},
+    )
+
+    async def request(method: str, path: str, body: Any) -> None:
+        if during and body["command"] == kevo.BOLT_UNLOCKED:
+            client.process_message(locked)
+
+    with patch.object(kevo, "COMMAND_TIMEOUT", 0.02):
+        with patch.object(client, "_api_request", request):
+            await client.lock("a")
+            await client.unlock("a")
+        if not during:
+            client.process_message(locked)
+        assert lock.is_locked is True
+        await asyncio.sleep(0.05)
+    assert lock.is_locked is False
+
+
+async def test_unanswered_command_is_checked_too() -> None:
+    """Kevo can act on a command and still not answer in time."""
+    client, _ = await logged_in(nonce(), TimeoutError())
+    client._locks = {"a": KevoLock("a", "A", None, None, 50, True, False)}
+    with pytest.raises(KevoConnectionError):
+        await client.unlock("a")
+    assert client._command_watches["a"].lock is False
+    await client.close()
+
+
+async def test_check_stops_when_the_user_is_needed() -> None:
+    """With rejected credentials, asking every minute makes no sense."""
     client = connected_client(RoutedSession([], []))
-    client._locks = {"a": KevoLock("a", "A", None, None, 50, False, False)}
-
-    async def request(*args: Any) -> None:
-        client.process_message(_msg(lockId="a", boltState=kevo.BOLT_LOCKED))
-
-    with patch.object(client, "_api_request", request):
-        await client.lock("a")
+    lock = KevoLock("a", "A", None, None, 50, True, False)
+    with patch.object(client, "get_locks", side_effect=KevoAuthError("x")):
+        await client._resolve_command(lock, False)
+    assert lock.is_locked is None
     assert client._command_watches == {}
 
 
@@ -1436,8 +1467,9 @@ async def test_unexpected_error_during_the_check(
     client = connected_client(RoutedSession([], []))
     lock = KevoLock("a", "A", None, None, 50, False, False, is_locking=True)
     with patch.object(client, "get_locks", side_effect=RuntimeError("secret")):
-        await client._resolve_command(lock)
+        await client._resolve_command(lock, True)
     assert (lock.is_locking, lock.is_locked) == (False, None)
+    await client.close()
     assert "RuntimeError" in caplog.text
     assert "secret" not in caplog.text
 
@@ -1447,10 +1479,10 @@ async def test_newer_check_replaces_a_slow_one() -> None:
     client = connected_client(RoutedSession([], []))
     lock = KevoLock("a", "A", None, None, 50, False, False)
     with patch.object(client, "get_locks", lambda: asyncio.sleep(3600)):
-        client._command_timed_out(lock)
+        client._check_command(lock, True)
         first = client._command_checks["a"]
         await asyncio.sleep(0)
-        client._command_timed_out(lock)
+        client._check_command(lock, True)
         await asyncio.wait([first])
         assert first.cancelled()
         second = client._command_checks["a"]

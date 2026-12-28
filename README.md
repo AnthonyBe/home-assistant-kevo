@@ -86,9 +86,9 @@ the entities show as **unavailable** and it is retried with increasing delays
 If Kevo ends the session, the integration signs in again with the saved
 password. You are only asked for a password if Kevo rejects that one.
 
-If Kevo doesn't report how a command from Home Assistant ended, the integration
-asks for the lock's position after a minute.
-If Kevo doesn't answer, the lock shows as **unknown** until its next update.
+A minute after each command, the integration asks Kevo for the lock's
+position, in case a message about it got lost. If Kevo doesn't answer, the
+lock shows as **unknown**, and it asks again every minute.
 
 ## Examples
 

@@ -134,7 +134,7 @@ class KevoOutage:
 
 @dataclass(frozen=True)
 class _CommandWatch:
-    """A command whose result hasn't arrived yet."""
+    """A command whose outcome will be checked."""
 
     timer: asyncio.TimerHandle
     lock: bool  # whether it was to lock, not unlock
@@ -364,7 +364,7 @@ class KevoApi:
         self._outage_began = 0.0
         self._outage_count = 0
         self._outages: deque[KevoOutage] = deque(maxlen=RECENT_OUTAGES)
-        # Per lock: the command that has no result yet, and the check for it.
+        # Per lock: the last command, until its check, and that check.
         self._command_watches: dict[str, _CommandWatch] = {}
         self._command_checks: dict[str, asyncio.Task[None]] = {}
 
@@ -699,11 +699,10 @@ class KevoApi:
                 != revisions.get((new.lock_id, group), 0)
             )
         )
-        if (watch := self._command_watches.get(new.lock_id)) is not None:
-            if keep >= POSITION_FIELDS or new.is_locked != watch.lock:
-                # Not there yet, or the snapshot is from before the command.
-                return keep | {"is_locking", "is_unlocking"}
-            self._stop_watching(new.lock_id)
+        watch = self._command_watches.get(new.lock_id)
+        if watch is not None and new.is_locked != watch.lock:
+            # Not there yet, or the snapshot is from before the command.
+            keep |= {"is_locking", "is_unlocking"}
         return keep
 
     def _bump(self, lock: KevoLock, group: frozenset[str]) -> None:
@@ -723,14 +722,16 @@ class KevoApi:
         self._call(self._lock_callbacks, lock)
 
     def _watch_command(self, lock: KevoLock, target_locked: bool) -> None:
-        """Check on a command later, in case Kevo never says how it ended.
+        """Check the position once a command should have finished.
 
         A missing message would otherwise leave the lock on locking/unlocking,
-        or on its old position, which could hide that a door is unlocked.
+        or on its old position, which could hide that a door is unlocked. A
+        result that does arrive doesn't end the watch: it can belong to an
+        earlier command.
         """
         self._stop_watching(lock.lock_id)
         timer = asyncio.get_running_loop().call_later(
-            COMMAND_TIMEOUT, self._command_timed_out, lock
+            COMMAND_TIMEOUT, self._check_command, lock, target_locked
         )
         self._command_watches[lock.lock_id] = _CommandWatch(timer, target_locked)
 
@@ -738,35 +739,40 @@ class KevoApi:
         if (watch := self._command_watches.pop(lock_id, None)) is not None:
             watch.timer.cancel()
 
-    def _command_timed_out(self, lock: KevoLock) -> None:
-        _LOGGER.debug("No result for the last command to %s", lock.lock_id)
+    def _check_command(self, lock: KevoLock, target_locked: bool) -> None:
         self._command_watches.pop(lock.lock_id, None)
         if (running := self._command_checks.get(lock.lock_id)) is not None:
             running.cancel()  # its answer would be older
-        task = asyncio.get_running_loop().create_task(self._resolve_command(lock))
+        task = asyncio.get_running_loop().create_task(
+            self._resolve_command(lock, target_locked)
+        )
         self._command_checks[lock.lock_id] = task
 
-    async def _resolve_command(self, lock: KevoLock) -> None:
-        """Ask Kevo for the position; without an answer it's unknown.
+    async def _resolve_command(self, lock: KevoLock, target_locked: bool) -> None:
+        """Ask Kevo for the position; until it answers, it's unknown.
 
         The last pushed position may be from before the command, so showing
         that could report an open door as locked.
         """
         key = (lock.lock_id, POSITION_FIELDS)
         revision = self._push_revisions.get(key, 0)
-        known = False
+        known, again = False, True
         try:
             await self.get_locks()
             known = True
         except KevoError as err:
             _LOGGER.debug("Can't check the position of %s: %s", lock.lock_id, err)
+            again = not isinstance(err, KevoAuthError)  # that needs the user first
         except Exception as err:  # noqa: BLE001
             _LOGGER.error("Error checking a lock: %s", describe_unexpected(err))
+            again = False  # a bug won't fix itself, and would fill the log
         if lock.lock_id in self._command_watches:
             return  # a newer command is being watched
         lock.is_locking = lock.is_unlocking = False
         if not known and self._push_revisions.get(key, 0) == revision:
             lock.is_locked = None
+            if again and not self._closing:
+                self._watch_command(lock, target_locked)
         self._notify(lock)
 
     def _stop_watching_commands(self) -> None:
@@ -776,16 +782,21 @@ class KevoApi:
             task.cancel()
 
     async def _send_command(self, lock_id: str, command: int) -> None:
-        key = (lock_id, POSITION_FIELDS)
-        revision = self._push_revisions.get(key, 0)
-        await self._api_request(
-            "POST",
-            f"/api/v2/users/{self._user_id}/locks/{lock_id}/commands",
-            {"command": command},
-        )
+        try:
+            await self._api_request(
+                "POST",
+                f"/api/v2/users/{self._user_id}/locks/{lock_id}/commands",
+                {"command": command},
+            )
+        except KevoConnectionError:
+            # Kevo may have acted on it all the same.
+            self._watch_sent_command(lock_id, command)
+            raise
+        self._watch_sent_command(lock_id, command)
+
+    def _watch_sent_command(self, lock_id: str, command: int) -> None:
         lock = self._locks.get(lock_id)
-        # A push during the request already tells how the command is going.
-        if lock and not self._closing and self._push_revisions.get(key, 0) == revision:
+        if lock is not None and not self._closing:
             self._watch_command(lock, command == BOLT_LOCKED)
 
     async def lock(self, lock_id: str) -> None:
@@ -897,11 +908,6 @@ class KevoApi:
             self._bump(lock, POSITION_FIELDS)
             if lock.is_locking or lock.is_unlocking:
                 self._watch_command(lock, lock.is_locking)
-            elif (
-                command.get("status") in (COMMAND_COMPLETE, COMMAND_CANCELLED)
-                and "boltState" in body
-            ):  # without a position, the check still has to find it out
-                self._stop_watching(lock.lock_id)
 
         self._notify(lock)
 

@@ -13,10 +13,11 @@
   password. It used to ask you for the password, and the locks stayed
   unavailable until you gave it.
 - An unexpected answer from Kevo can no longer stop updates until a reload.
-- A lock no longer stays on "locking" or "unlocking" if Kevo doesn't report how
-  the command ended. After a minute it asks for the position, and shows
-  "unknown" if there is no answer. A reconnect during a command no longer shows
-  the position from before it.
+- A lock no longer stays on "locking" or "unlocking", or shows its old position,
+  when a message from Kevo about a command gets lost. A minute after each
+  command the integration asks for the position, and shows "unknown" until Kevo
+  answers. A reconnect during a command no longer shows the position from before
+  it.
 - A battery level that isn't a number shows as unknown instead of preventing the
   battery sensor from being added.
 
