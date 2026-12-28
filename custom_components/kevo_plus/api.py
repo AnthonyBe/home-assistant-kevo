@@ -98,7 +98,7 @@ MAX_RECONNECT_DELAY = 60
 # How long to wait before sending the saved password again, so that a problem at
 # Kevo can't turn into a stream of sign-ins that locks the account.
 SIGN_IN_INTERVAL = 300
-# A command normally finishes within about 10 seconds.
+# A command normally finishes within about 15 seconds.
 COMMAND_TIMEOUT = 60
 # Kevo's REST answers may lag behind its pushes by a moment.
 RECENT_PUSH = 10
@@ -197,7 +197,8 @@ class KevoLock:
 
 _DESCRIPTIVE_FIELDS = frozenset({"name", "firmware", "brand"})
 # Field groups a websocket push can set independently.
-BOLT_FIELDS = frozenset({"is_locked", "is_jammed"})
+POSITION_FIELDS = frozenset({"is_locked"})
+JAM_FIELDS = frozenset({"is_jammed"})
 COMMAND_FIELDS = frozenset({"is_locking", "is_unlocking"})
 BATTERY_FIELDS = frozenset({"battery_level"})
 
@@ -317,14 +318,17 @@ _BOLT_STATES: dict[int, tuple[bool | None, bool]] = {
 }
 
 
-def _apply_bolt_state(lock: KevoLock, bolt: Any) -> None:
+def _apply_bolt_state(lock: KevoLock, bolt: Any) -> bool:
+    """Apply a pushed bolt state; return whether it says where the bolt is."""
     if (state := _BOLT_STATES.get(bolt)) is None:
         _LOGGER.debug("Unknown bolt state %s for %s", bolt, lock.lock_id)
         lock.is_locked = lock.is_jammed = None
-        return
+        return True  # the old position no longer holds
     is_locked, lock.is_jammed = state
-    if is_locked is not None:
-        lock.is_locked = is_locked
+    if is_locked is None:
+        return False  # jammed, wherever it is
+    lock.is_locked = is_locked
+    return True
 
 
 def _apply_command_state(lock: KevoLock, command: dict[str, Any]) -> None:
@@ -355,7 +359,7 @@ class KevoApi:
         # Per lock and field group: count of websocket pushes that set it.
         # get_locks() keeps any group pushed while its request was in flight.
         self._push_revisions: dict[tuple[str, frozenset[str]], int] = {}
-        self._position_pushed: dict[str, float] = {}  # when, per lock
+        self._pushed_at: dict[tuple[str, frozenset[str]], float] = {}
         self._lock_added_callbacks: list[Callable[[KevoLock], None]] = []
         self._lock_callbacks: list[Callable[[KevoLock], None]] = []
         self._connection_callbacks: list[Callable[[bool], None]] = []
@@ -704,34 +708,42 @@ class KevoApi:
         keep = frozenset().union(
             *(
                 group
-                for group in (BOLT_FIELDS, COMMAND_FIELDS, BATTERY_FIELDS)
+                for group in (
+                    POSITION_FIELDS,
+                    JAM_FIELDS,
+                    COMMAND_FIELDS,
+                    BATTERY_FIELDS,
+                )
                 if self._push_revisions.get((new.lock_id, group), 0)
                 != revisions.get((new.lock_id, group), 0)
             )
         )
-        watch = self._command_watches.get(new.lock_id)
-        if watch and watch.target is not None and new.is_locked != watch.target:
-            # Not there yet, or the snapshot is from before the command.
-            keep |= COMMAND_FIELDS
         # While connected, a push from just now beats a snapshot that disagrees;
-        # the check settles it. After an outage a push may have been missed.
-        shown = self._locks[new.lock_id].is_locked
-        pushed = self._position_pushed.get(new.lock_id)
-        if (
-            self._connected
-            and pushed is not None
-            and started - pushed < RECENT_PUSH
-            and new.is_locked != shown
-        ):
-            keep |= BOLT_FIELDS
-            self._check_later(self._locks[new.lock_id])
+        # the check settles it. After an outage a push may have been missed. It
+        # never hides a jam, though, because the message about it may be lost.
+        current = self._locks[new.lock_id]
+        for group in (POSITION_FIELDS, JAM_FIELDS):
+            pushed = self._pushed_at.get((new.lock_id, group))
+            if (
+                self._connected
+                and pushed is not None
+                and started - pushed < RECENT_PUSH
+                and (group is POSITION_FIELDS or current.is_jammed)
+                and any(getattr(new, f) != getattr(current, f) for f in group)
+            ):
+                keep |= group
+                self._check_later(current)
+        # A command is only done once the position that's shown says so.
+        position = (current if keep >= POSITION_FIELDS else new).is_locked
+        watch = self._command_watches.get(new.lock_id)
+        if watch and watch.target is not None and position != watch.target:
+            keep |= COMMAND_FIELDS
         return keep
 
     def _bump(self, lock: KevoLock, group: frozenset[str]) -> None:
         key = (lock.lock_id, group)
         self._push_revisions[key] = self._push_revisions.get(key, 0) + 1
-        if group is BOLT_FIELDS:
-            self._position_pushed[lock.lock_id] = time.monotonic()
+        self._pushed_at[key] = time.monotonic()
 
     @staticmethod
     def _call[T](callbacks: list[Callable[[T], None]], value: T) -> None:
@@ -783,7 +795,7 @@ class KevoApi:
         The last pushed position may be from before the command, so showing
         that could report an open door as locked.
         """
-        key = (lock.lock_id, BOLT_FIELDS)
+        key = (lock.lock_id, POSITION_FIELDS)
         revision = self._push_revisions.get(key, 0)
         known, again = False, True
         try:
@@ -936,8 +948,9 @@ class KevoApi:
         if "boltState" in body:  # absent: position unchanged
             bolt = body["boltState"]
             valid = isinstance(bolt, int) and not isinstance(bolt, bool)
-            _apply_bolt_state(lock, bolt if valid else None)
-            self._bump(lock, BOLT_FIELDS)
+            if _apply_bolt_state(lock, bolt if valid else None):
+                self._bump(lock, POSITION_FIELDS)
+            self._bump(lock, JAM_FIELDS)
         command = body.get("command")
         if isinstance(command, dict):
             _apply_command_state(lock, command)
