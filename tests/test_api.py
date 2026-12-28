@@ -1312,8 +1312,9 @@ async def test_command_without_a_result_asks_for_the_position(
     await client._resolve_command(lock, True)
     assert seen[0] == (True, False)
     assert seen[-1] == (False, expected)
-    # Without an answer it keeps asking.
-    assert ("a" in client._command_watches) is (expected is None)
+    # Without an answer it keeps asking, still because of that command.
+    watch = client._command_watches.get("a")
+    assert (watch is not None and watch.target is True) is (expected is None)
     await client.close()
 
 
@@ -1378,6 +1379,7 @@ async def test_command_watch_lasts_until_its_check() -> None:
     await client.close()
     assert second.cancelled()
     client._watch_sent_command("a", kevo.BOLT_LOCKED)
+    client._check_later(client._locks["a"])
     assert client._command_watches == {}  # nothing new after close()
 
 
