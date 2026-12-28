@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.2.0b1
 
 ### Fixed
 - Deselecting a lock removes its device with `async_remove_device`. The call
@@ -26,6 +26,8 @@
   for how long. The log entry about a lost connection gives the reason.
 - Tests fail if Home Assistant reports deprecated or blocking use by this
   integration.
+- Riskier changes are published as a beta first. The README explains how to get
+  betas; without that, you stay on normal releases.
 - Development: added `CONTRIBUTING.md`, a pull request template, one command
   for the local checks (`scripts/check.py`), a 95% coverage minimum, and a
   check that pull request descriptions are complete.
