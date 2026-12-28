@@ -1604,7 +1604,7 @@ async def test_recent_push_beats_a_snapshot_that_disagrees(
     client._locks = {"a": lock}
     client._connected = connected
     client.process_message(_msg(lockId="a", boltState=kevo.BOLT_UNLOCKED))
-    client._position_pushed["a"] -= age
+    client._pushed_at["a", kevo.POSITION_FIELDS] -= age
     await client.get_locks()
     assert lock.is_locked is locked
     # A push that won is checked once more.
@@ -1621,7 +1621,7 @@ async def test_slow_answer_does_not_make_a_push_look_old() -> None:
     client.process_message(_msg(lockId="a", boltState=kevo.BOLT_UNLOCKED))
 
     async def slow(*args: Any) -> Any:
-        client._position_pushed["a"] -= 15  # as if 15 seconds went by
+        client._pushed_at["a", kevo.POSITION_FIELDS] -= 15  # as if 15 seconds went by
         return {"locks": [{"id": "a", "name": "A", "boltState": "Locked"}]}
 
     before = time.monotonic()
@@ -1711,7 +1711,35 @@ async def test_jam_without_a_position_does_not_protect_the_old_one() -> None:
     client.process_message(_msg(lockId="a", boltState=kevo.BOLT_JAMMED))
     assert (lock.is_locked, lock.is_jammed) == (True, True)
     await client.get_locks()
-    assert lock.is_locked is False
+    # The jam itself is news, so that stays.
+    assert (lock.is_locked, lock.is_jammed) == (False, True)
+    await client.close()
+
+
+@pytest.mark.parametrize(
+    ("shown", "pushed", "snapshot"),
+    [
+        (False, kevo.BOLT_LOCKED_JAMMED, "Unlocked"),
+        (True, kevo.BOLT_UNLOCKED_JAMMED, "Locked"),
+        (True, kevo.BOLT_JAMMED, "Locked"),
+        (True, kevo.BOLT_JAMMED, "Unlocked"),
+    ],
+)
+async def test_lagging_snapshot_does_not_clear_a_fresh_jam(
+    shown: bool, pushed: int, snapshot: str
+) -> None:
+    """A jammed lock must not look safely locked because Kevo's data lags."""
+    client = connected_client(RoutedSession([snap(snapshot)] * 2, []))
+    lock = KevoLock("a", "A", None, None, 50, shown, False)
+    client._locks = {"a": lock}
+    client._connected = True
+    client.process_message(_msg(lockId="a", boltState=pushed))
+    await client.get_locks()
+    assert lock.is_jammed is True
+    assert "a" in client._command_watches  # looked at again in a minute
+    client._pushed_at["a", kevo.JAM_FIELDS] -= kevo.RECENT_PUSH + 1
+    await client.get_locks()
+    assert lock.is_jammed is False
     await client.close()
 
 

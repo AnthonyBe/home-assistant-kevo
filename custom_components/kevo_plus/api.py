@@ -98,7 +98,7 @@ MAX_RECONNECT_DELAY = 60
 # How long to wait before sending the saved password again, so that a problem at
 # Kevo can't turn into a stream of sign-ins that locks the account.
 SIGN_IN_INTERVAL = 300
-# A command normally finishes within about 10 seconds.
+# A command normally finishes within about 15 seconds.
 COMMAND_TIMEOUT = 60
 # Kevo's REST answers may lag behind its pushes by a moment.
 RECENT_PUSH = 10
@@ -359,7 +359,7 @@ class KevoApi:
         # Per lock and field group: count of websocket pushes that set it.
         # get_locks() keeps any group pushed while its request was in flight.
         self._push_revisions: dict[tuple[str, frozenset[str]], int] = {}
-        self._position_pushed: dict[str, float] = {}  # when, per lock
+        self._pushed_at: dict[tuple[str, frozenset[str]], float] = {}
         self._lock_added_callbacks: list[Callable[[KevoLock], None]] = []
         self._lock_callbacks: list[Callable[[KevoLock], None]] = []
         self._connection_callbacks: list[Callable[[bool], None]] = []
@@ -720,18 +720,19 @@ class KevoApi:
         )
         # While connected, a push from just now beats a snapshot that disagrees;
         # the check settles it. After an outage a push may have been missed.
-        shown = self._locks[new.lock_id].is_locked
-        pushed = self._position_pushed.get(new.lock_id)
-        if (
-            self._connected
-            and pushed is not None
-            and started - pushed < RECENT_PUSH
-            and new.is_locked != shown
-        ):
-            keep |= POSITION_FIELDS
-            self._check_later(self._locks[new.lock_id])
+        current = self._locks[new.lock_id]
+        for group in (POSITION_FIELDS, JAM_FIELDS):
+            pushed = self._pushed_at.get((new.lock_id, group))
+            if (
+                self._connected
+                and pushed is not None
+                and started - pushed < RECENT_PUSH
+                and any(getattr(new, f) != getattr(current, f) for f in group)
+            ):
+                keep |= group
+                self._check_later(current)
         # A command is only done once the position that's shown says so.
-        position = shown if keep >= POSITION_FIELDS else new.is_locked
+        position = (current if keep >= POSITION_FIELDS else new).is_locked
         watch = self._command_watches.get(new.lock_id)
         if watch and watch.target is not None and position != watch.target:
             keep |= COMMAND_FIELDS
@@ -740,8 +741,7 @@ class KevoApi:
     def _bump(self, lock: KevoLock, group: frozenset[str]) -> None:
         key = (lock.lock_id, group)
         self._push_revisions[key] = self._push_revisions.get(key, 0) + 1
-        if group is POSITION_FIELDS:
-            self._position_pushed[lock.lock_id] = time.monotonic()
+        self._pushed_at[key] = time.monotonic()
 
     @staticmethod
     def _call[T](callbacks: list[Callable[[T], None]], value: T) -> None:

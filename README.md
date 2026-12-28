@@ -11,7 +11,7 @@
 
 Lock, unlock and monitor Kwikset **Kevo** smart locks from Home
 Assistant, through the Kevo Plus cloud. Lock changes are pushed to Home
-Assistant as they happen, so there is no polling.
+Assistant, so there is no polling.
 
 Maintained fork of [dcmeglio/home-assistant-kevo](https://github.com/dcmeglio/home-assistant-kevo),
 rewritten in 2.0 for current Home Assistant releases. It has **no third-party
@@ -91,13 +91,14 @@ Each lock is a device with:
 ## How updates work
 
 Home Assistant keeps one connection open to the Kevo cloud, which pushes a
-message whenever a lock changes, whether it was turned by hand, by key, from
-the Kevo app or from Home Assistant.
+message when the gateway reports a change, whether the lock was turned by hand,
+by key, from the Kevo app or from Home Assistant.
 
 ### How long a change takes
 
-**Allow up to about 20 seconds** for a change to show up. Home Assistant never
-talks to the lock itself, so every change makes this trip:
+**Allow roughly 10 to 20 seconds** for a change to show up. That's an estimate
+from a few tests on one system, not a limit. Home Assistant never talks to the
+lock itself, so every change makes this trip:
 
 ```text
 Turned by hand or key:
@@ -113,23 +114,24 @@ Lock or unlock from Home Assistant, there and back:
 | Lock ↔ gateway | Probably most of it. The lock runs on batteries and uses low-power Bluetooth. Distance, walls and low batteries can add to it. |
 | Bolt turning | A moment, for commands only. |
 | Gateway ↔ Kevo cloud | Your internet connection, and however busy Kevo is. |
-| Kevo cloud → Home Assistant | Immediate while connected. The integration doesn't poll, and shows each message as it arrives. |
+| Kevo cloud → Home Assistant | However long Kevo takes to send it. The integration doesn't wait for a next poll: it shows each message as it arrives. |
 
 Kevo doesn't publish timings, and the integration only sees the end of the trip.
 What we do know:
 
 - **From Home Assistant:** 8 and 14 seconds from the command to the result, in
-  tests with 2.2.0b1 on one system. The lock shows as **locking** or
-  **unlocking** meanwhile.
-- **By hand or key:** nothing shows until the message arrives, so the old
-  position stays visible for those seconds.
-- **Very quick turns may never show up.** If you lock and unlock again within
-  about 20 seconds, Kevo may only report where the bolt ended up. In one test, 6
-  seconds locked wasn't reported at all, and 72 seconds was.
+  tests with 2.2.0b1. The lock shows as **locking** or **unlocking** once Kevo
+  confirms that it has the command.
+- **By hand or key:** not measured, but it makes the same trip back. Nothing
+  shows until the message arrives, so the old position stays visible until then.
+- **Very quick turns may never show up.** If you lock and unlock again soon
+  after, Kevo may only report where the bolt ended up. On one system, a change
+  of 6 seconds wasn't reported at all, while one of 18 seconds was. The limit
+  can differ each time.
 
 For automations, this means:
 
-- Don't rely on seeing a lock change that lasts less than about 20 seconds.
+- Don't rely on seeing a lock change that lasts less than about 30 seconds.
 - To react as soon as a door opens, use a door sensor. A lock only knows where
   its bolt is, not whether the door is closed.
 
@@ -192,7 +194,7 @@ arrival, or alert when a battery drops below 20%.
   of those is down.
 - **Admin eKeys.** Locks shared with you as a standard (non-admin) eKey can't
   be controlled and fail with an error.
-- **Changes take a while.** Allow up to about 20 seconds, and very quick turns
+- **Changes take a while.** Allow roughly 10 to 20 seconds, and very quick turns
   may be missed; see [How long a change takes](#how-long-a-change-takes).
 - **No access history.** Who locked or unlocked a door, and eKey management,
   are not available; use the Kevo app for those.
