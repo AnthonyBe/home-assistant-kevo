@@ -88,7 +88,7 @@ Each lock is a device with:
 | Lock | Lock and unlock. Shows locked, unlocked, locking, unlocking and jammed. |
 | Battery | Battery level in % (diagnostic). |
 
-## How updates work
+## How lock changes reach Home Assistant
 
 Home Assistant keeps one connection open to the Kevo cloud, which pushes a
 message when the gateway reports a change, whether the lock was turned by hand,
@@ -96,25 +96,35 @@ by key, from the Kevo app or from Home Assistant.
 
 ### How long a change takes
 
-**Allow roughly 10 to 20 seconds** for a change to show up. That's an estimate
-from a few tests on one system, not a limit. Home Assistant never talks to the
-lock itself, so every change makes this trip:
+**Allow about 20 seconds** for a change to show up, or a minute to be safe.
+That's an estimate from a few tests on one system, not a limit. Home Assistant
+never talks to the lock itself, so every change makes this trip:
 
 ```text
 Turned by hand or key:
-  lock ──Bluetooth──▶ Kevo Plus gateway ──internet──▶ Kevo cloud ──▶ Home Assistant
 
-Lock or unlock from Home Assistant, there and back:
-  Home Assistant ──▶ Kevo cloud ──internet──▶ gateway ──Bluetooth──▶ lock (bolt turns)
-  Home Assistant ◀── Kevo cloud ◀──internet── gateway ◀──Bluetooth── lock (result)
+        Bluetooth            internet               internet
+  Lock -----------> Gateway ----------> Kevo cloud ----------> Home Assistant
+
+Lock or unlock from Home Assistant:
+
+  1. The command goes out, and the bolt turns
+
+                  internet               internet            Bluetooth
+  Home Assistant ----------> Kevo cloud ----------> Gateway -----------> Lock
+
+  2. The result comes back
+
+        Bluetooth            internet               internet
+  Lock -----------> Gateway ----------> Kevo cloud ----------> Home Assistant
 ```
 
 | Step | Where time goes |
 | --- | --- |
-| Lock ↔ gateway | Probably most of it. The lock runs on batteries and uses low-power Bluetooth. Distance, walls and low batteries can add to it. |
+| Lock and gateway | Probably most of it. The lock runs on batteries and uses low-power Bluetooth. Distance, walls and low batteries can add to it. |
 | Bolt turning | A moment, for commands only. |
-| Gateway ↔ Kevo cloud | Your internet connection, and however busy Kevo is. |
-| Kevo cloud → Home Assistant | However long Kevo takes to send it. The integration doesn't wait for a next poll: it shows each message as it arrives. |
+| Gateway and Kevo cloud | Your internet connection, and however busy Kevo is. |
+| Kevo cloud to Home Assistant | However long Kevo takes to send it. The integration doesn't wait for a next poll: it shows each message as it arrives. |
 
 Kevo doesn't publish timings, and the integration only sees the end of the trip.
 What we do know:
@@ -122,8 +132,12 @@ What we do know:
 - **From Home Assistant:** 8 and 14 seconds from the command to the result, in
   tests with 2.2.0b1. The lock shows as **locking** or **unlocking** once Kevo
   confirms that it has the command.
-- **By hand or key:** not measured, but it makes the same trip back. Nothing
-  shows until the message arrives, so the old position stays visible until then.
+- **By hand:** six turns, about a minute apart, also with 2.2.0b1. Only the
+  minute of each turn was noted. Counted from the start of that minute, five
+  showed up within about 20 seconds and one within about 54, so the real delays
+  are probably shorter. Nothing shows until the message arrives, so the old
+  position stays visible until then.
+- **By key:** not measured, but it makes the same trip.
 - **Very quick turns may never show up.** If you lock and unlock again soon
   after, Kevo may only report where the bolt ended up. On one system, a change
   of 6 seconds wasn't reported at all, while one of 18 seconds was. The limit
@@ -194,8 +208,8 @@ arrival, or alert when a battery drops below 20%.
   of those is down.
 - **Admin eKeys.** Locks shared with you as a standard (non-admin) eKey can't
   be controlled and fail with an error.
-- **Changes take a while.** Allow roughly 10 to 20 seconds, and very quick turns
-  may be missed; see [How long a change takes](#how-long-a-change-takes).
+- **Changes take a while.** Allow about 20 seconds, or a minute to be safe. Very
+  quick turns may be missed; see [How long a change takes](#how-long-a-change-takes).
 - **No access history.** Who locked or unlocked a door, and eKey management,
   are not available; use the Kevo app for those.
 - **Battery level** is whatever the lock reports to the Kevo cloud, which

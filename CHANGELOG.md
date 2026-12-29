@@ -32,7 +32,8 @@
 - Tests fail if Home Assistant reports deprecated or blocking use by this
   integration.
 - The README explains how a lock change reaches Home Assistant, how long that
-  takes, and why very quick turns by hand may not show up.
+  takes (allow about 20 seconds, or a minute to be safe), and why very quick
+  turns by hand may not show up.
 - Added a security policy (`SECURITY.md`), and pinned the GitHub Actions to
   exact versions.
 - Riskier changes are published as a beta first. The README explains how to get
