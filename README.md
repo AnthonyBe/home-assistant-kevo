@@ -103,12 +103,20 @@ never talks to the lock itself, so every change makes this trip:
 ```text
 Turned by hand or key:
 
-  Lock --(Bluetooth)--> Gateway --(internet)--> Kevo cloud --> Home Assistant
+        Bluetooth            internet               internet
+  Lock -----------> Gateway ----------> Kevo cloud ----------> Home Assistant
 
-Lock or unlock from Home Assistant, there and back:
+Lock or unlock from Home Assistant:
 
-  Command: Home Assistant --> Kevo cloud --(internet)--> Gateway --(Bluetooth)--> Lock
-  Result:  Home Assistant <-- Kevo cloud <--(internet)-- Gateway <--(Bluetooth)-- Lock
+  1. The command goes out
+
+                  internet               internet            Bluetooth
+  Home Assistant ----------> Kevo cloud ----------> Gateway -----------> Lock
+
+  2. The result comes back
+
+        Bluetooth            internet               internet
+  Lock -----------> Gateway ----------> Kevo cloud ----------> Home Assistant
 ```
 
 | Step | Where time goes |
