@@ -108,7 +108,7 @@ Turned by hand or key:
 
 Lock or unlock from Home Assistant:
 
-  1. The command goes out
+  1. The command goes out, and the bolt turns
 
                   internet               internet            Bluetooth
   Home Assistant ----------> Kevo cloud ----------> Gateway -----------> Lock
@@ -132,10 +132,11 @@ What we do know:
 - **From Home Assistant:** 8 and 14 seconds from the command to the result, in
   tests with 2.2.0b1. The lock shows as **locking** or **unlocking** once Kevo
   confirms that it has the command.
-- **By hand:** six turns, about a minute apart, also with 2.2.0b1. Five showed up
-  in no more than 12 to 20 seconds, and one in no more than 54. The turns were
-  noted only to the minute, so the real delays may be shorter. Nothing shows
-  until the message arrives, so the old position stays visible until then.
+- **By hand:** six turns, about a minute apart, also with 2.2.0b1. Only the
+  minute of each turn was noted. Counted from the start of that minute, five
+  showed up within about 20 seconds and one within about 54, so the real delays
+  are probably shorter. Nothing shows until the message arrives, so the old
+  position stays visible until then.
 - **By key:** not measured, but it makes the same trip.
 - **Very quick turns may never show up.** If you lock and unlock again soon
   after, Kevo may only report where the bolt ended up. On one system, a change
