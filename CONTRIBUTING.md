@@ -51,7 +51,7 @@ It ends with a summary to paste into the pull request's Testing section.
 | Same version in the manifest, `pyproject.toml` and changelog | `scripts/check.py` |
 | Works on the oldest supported and newest Home Assistant, betas included | CI: both test jobs, on every push and weekly |
 | Valid manifest, translations and Marketplace metadata | CI: Hassfest and Marketplace jobs |
-| Workflows safe to run: read-only by default, actions pinned, no untrusted text in scripts | `scripts/check.py`: zizmor |
+| Workflows only read, pin their actions and keep untrusted text out of scripts | pytest: `tests/test_workflows.py`; `scripts/check.py`: zizmor |
 | GitHub Actions up to date | Dependabot: a weekly pull request when there are updates |
 | Complete pull request title and description | CI: `scripts/check_pr.py`, except on Dependabot's |
 | Everything CI can't prove | The template's checklists, and both reviews |
