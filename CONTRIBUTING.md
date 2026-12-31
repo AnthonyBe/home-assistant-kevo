@@ -51,7 +51,8 @@ It ends with a summary to paste into the pull request's Testing section.
 | Same version in the manifest, `pyproject.toml` and changelog | `scripts/check.py` |
 | Works on the oldest supported and newest Home Assistant, betas included | CI: both test jobs, on every push and weekly |
 | Valid manifest, translations and Marketplace metadata | CI: Hassfest and Marketplace jobs |
-| Complete pull request title and description | CI: `scripts/check_pr.py` |
+| GitHub Actions up to date | Dependabot: a weekly pull request when there are updates |
+| Complete pull request title and description | CI: `scripts/check_pr.py`, except on Dependabot's |
 | Everything CI can't prove | The template's checklists, and both reviews |
 
 The "PR description" check uses the workflow, script and template from the pull
