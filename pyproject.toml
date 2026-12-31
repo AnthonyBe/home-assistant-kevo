@@ -1,6 +1,6 @@
 [project]
 name = "kevo-plus"
-version = "2.2.0b2"
+version = "2.2.0"
 requires-python = ">=3.14"
 
 [tool.ruff]
