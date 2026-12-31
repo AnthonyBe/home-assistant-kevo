@@ -16,9 +16,9 @@
 - A lock no longer stays on "locking" or "unlocking", or shows its old position,
   when a message from Kevo about a command gets lost. A minute after each
   command and each new connection, the integration asks for the position again.
-  After a command it shows "unknown" if Kevo doesn't answer. A reconnect, or
-  opening the lock list in the options, during a command no longer shows the
-  position from before it.
+  After a command it shows "unknown" if Kevo doesn't answer. Once Kevo has said
+  that a command is under way, a reconnect or opening the lock list in the
+  options no longer shows the position from before it.
 - A lock that Kevo leaves out of one answer by mistake is checked again after a
   minute. It used to stay unavailable until the next reconnect or reload.
 - Set-ups that began with 1.x sent Kevo a device ID made from a hash of the
