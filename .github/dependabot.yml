@@ -1,0 +1,19 @@
+# Only the GitHub Actions. The Home Assistant packages in requirements_test.txt
+# must stay on the release in hacs.json, and the others have no version to update.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Australia/Sydney
+    # Give a bad release time to be found before it is offered
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
