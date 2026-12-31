@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import sysconfig
 import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -24,6 +25,15 @@ CHECKS = {
         "--cov=custom_components.kevo_plus",
         "--cov-report=term-missing",
         f"--cov-fail-under={MIN_COVERAGE}",
+    ],
+    # Offline, so that a token in the environment doesn't change the result
+    "Workflow security": [
+        "zizmor",
+        "--offline",
+        "--strict-collection",
+        "--no-progress",
+        "--color=never",
+        ".github",
     ],
 }
 
@@ -48,8 +58,16 @@ def check_versions() -> tuple[bool, str]:
 def run(command: list[str]) -> tuple[bool, str]:
     """Run a check, echo its output and return its result and last line."""
     print(f"\n$ {' '.join(command)}", flush=True)
+    if command[0] == "zizmor":
+        # A program, not a module that Python can run
+        path = Path(sysconfig.get_path("scripts"), "zizmor")
+        if not path.exists():
+            return False, "not installed: pip install -r requirements_test.txt"
+        program = [str(path)]
+    else:
+        program = [sys.executable, "-m", command[0]]
     result = subprocess.run(
-        [sys.executable, "-m", *command],
+        [*program, *command[1:]],
         cwd=ROOT,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
