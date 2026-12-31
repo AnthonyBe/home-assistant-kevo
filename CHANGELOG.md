@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.2.0b2
+## 2.2.0
 
 ### Fixed
 - Deselecting a lock removes its device with `async_remove_device`. The call
@@ -16,13 +16,15 @@
 - A lock no longer stays on "locking" or "unlocking", or shows its old position,
   when a message from Kevo about a command gets lost. A minute after each
   command and each new connection, the integration asks for the position again.
-  After a command it shows "unknown" if Kevo doesn't answer. A reconnect during
-  a command no longer shows the position from before it.
-- A lock no longer briefly shows its old position when it jams, or when another
-  lock is checked during a command (since 2.2.0b1).
+  After a command it shows "unknown" if Kevo doesn't answer. A reconnect, or
+  opening the lock list in the options, during a command no longer shows the
+  position from before it.
+- A lock that Kevo leaves out of one answer by mistake is checked again after a
+  minute. It used to stay unavailable until the next reconnect or reload.
 - Set-ups that began with 1.x sent Kevo a device ID made from a hash of the
-  password. The update looks for these and replaces them with a random one.
-  Set-ups made with 2.x already have a random one, and keep it.
+  password. The update looks for these and replaces them with a random one (in
+  rare cases it can't recognise one from an earlier password). Set-ups made with
+  2.x already have a random one, and keep it.
 - A battery level that isn't a number shows as unknown instead of preventing the
   battery sensor from being added.
 
