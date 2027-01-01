@@ -9,7 +9,8 @@ This integration is kept at a Platinum-equivalent standard (see
 2. **Change one thing.** Unrelated fixes get their own pull request.
 3. **Test it.** A fix needs a test that fails without it.
 4. **Update `CHANGELOG.md`**, written for users: under `## Unreleased`, or
-   under the current beta's heading while a beta is out, never both.
+   under the current beta's heading while a beta is out, never both. Use only
+   `###` headings, lists and plain text, as it becomes the release notes.
 5. **Run the checks** (below) until everything says `PASS`.
 6. **Open a pull request** and complete every section of the template.
 7. **Get two reviews.** First, a new sub-agent that did not write the change
