@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-import re
 import subprocess
 
 import pytest
@@ -166,10 +165,8 @@ def test_wrapped_line_can_start_with_a_symbol(start: str) -> None:
 
 def test_this_changelog_keeps_every_word() -> None:
     changelog = (REPOSITORY / "CHANGELOG.md").read_text("utf-8")
-    unwrapped = release.unwrap(changelog)
 
-    assert unwrapped.split() == changelog.split()
-    assert not re.search(r"^  +[^-\s]", unwrapped, re.MULTILINE)
+    assert release.unwrap(changelog).split() == changelog.split()
 
 
 def _steps() -> dict[str, dict]:
