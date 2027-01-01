@@ -16,6 +16,9 @@ import tomllib
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = "custom_components/kevo_plus"
 MIN_COVERAGE = 95
+# 2.3.0, or 2.3.0b1 for a beta, like Home Assistant's own. It is also the tag
+NUMBER = "(0|[1-9][0-9]*)"
+VERSION = re.compile(rf"{NUMBER}\.{NUMBER}\.{NUMBER}(b[1-9][0-9]*)?")
 CHECKS = {
     "Ruff lint": ["ruff", "check", "."],
     "Ruff format": ["ruff", "format", "--check", "."],
@@ -38,20 +41,28 @@ CHECKS = {
 }
 
 
+def read_version() -> str:
+    """Return the version in the manifest, which Home Assistant goes by."""
+    manifest = json.loads((ROOT / PACKAGE / "manifest.json").read_text("utf-8"))
+    return str(manifest["version"])
+
+
 def check_versions() -> tuple[bool, str]:
     """Check the manifest, pyproject and newest changelog release agree."""
-    manifest = json.loads((ROOT / PACKAGE / "manifest.json").read_text("utf-8"))
+    version = read_version()
+    if not VERSION.fullmatch(version):
+        return False, f"{version} should look like 2.3.0, or 2.3.0b1 for a beta"
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))
     released = re.search(
-        r"^## (\d\S*)", (ROOT / "CHANGELOG.md").read_text("utf-8"), re.MULTILINE
+        r"^## (\d.*?)\s*$", (ROOT / "CHANGELOG.md").read_text("utf-8"), re.MULTILINE
     )
     versions = {
-        "manifest.json": manifest["version"],
+        "manifest.json": version,
         "pyproject.toml": pyproject["project"]["version"],
         "CHANGELOG.md": released.group(1) if released else "none",
     }
     if len(set(versions.values())) == 1:
-        return True, f"{manifest['version']} everywhere"
+        return True, f"{version} everywhere"
     return False, ", ".join(f"{name} {version}" for name, version in versions.items())
 
 

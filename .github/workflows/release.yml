@@ -1,0 +1,87 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      preview:
+        description: Only show the version and notes, without publishing
+        type: boolean
+        default: false
+
+permissions: {}
+
+# One at a time, so two runs can't publish the same version
+concurrency:
+  group: release
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # To create the tag and the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Check the version and write the notes
+        id: release
+        run: python -m scripts.release "$RUNNER_TEMP/notes.md"
+
+      - name: Check that it can be published
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          PREVIEW: ${{ inputs.preview }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          newest=$(git ls-remote origin "refs/heads/$DEFAULT_BRANCH" | cut -f1)
+          tag=$(git ls-remote origin "refs/tags/$VERSION")
+          if [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+            problem="Run this on $DEFAULT_BRANCH, not $GITHUB_REF_NAME"
+          elif [ "$newest" != "$GITHUB_SHA" ]; then
+            # Running an old run again would publish the code from back then
+            problem="$DEFAULT_BRANCH has changed. Start a new run, not this one again"
+          elif [ -n "$tag" ]; then
+            # gh would publish whatever the existing tag points at
+            problem="$VERSION is already tagged. Set a new version first"
+          else
+            exit 0
+          fi
+          if [ "$PREVIEW" = true ]; then
+            echo "::warning::This can't be published. $problem"
+          else
+            echo "::error::$problem"
+            exit 1
+          fi
+
+      - name: Show the version and notes
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          PRERELEASE: ${{ steps.release.outputs.prerelease }}
+          PREVIEW: ${{ inputs.preview }}
+        run: |
+          {
+            echo "# $VERSION"
+            echo "Pre-release: $PRERELEASE. Preview only: $PREVIEW."
+            echo
+            cat "$RUNNER_TEMP/notes.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Creates the tag and the release together, so neither exists alone
+      - name: Publish
+        if: ${{ !inputs.preview }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+          PRERELEASE: ${{ steps.release.outputs.prerelease }}
+        run: |
+          gh release create "$VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "$VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --prerelease="$PRERELEASE"

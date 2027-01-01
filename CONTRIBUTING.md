@@ -48,10 +48,10 @@ It ends with a summary to paste into the pull request's Testing section.
 | Tests pass, coverage at least 95% | `scripts/check.py`: pytest |
 | No warnings from our code, and no deprecated or blocking use reported by Home Assistant | pytest: `filterwarnings`, `tests/conftest.py`, `tests/test_deprecations.py` |
 | Home Assistant web session, `runtime_data`, native sensor properties, network access only in the Kevo client | pytest: `tests/test_standards.py` |
-| Same version in the manifest, `pyproject.toml` and changelog | `scripts/check.py` |
+| Same version in the manifest, `pyproject.toml` and changelog, in the format below | `scripts/check.py` |
 | Works on the oldest supported and newest Home Assistant, betas included | CI: both test jobs, on every push and weekly |
 | Valid manifest, translations and Marketplace metadata | CI: Hassfest and Marketplace jobs |
-| Workflows only read, pin their actions and keep untrusted text out of scripts | pytest: `tests/test_workflows.py`; `scripts/check.py`: zizmor |
+| Workflows only read (except to publish a release), pin their actions and keep untrusted text out of scripts | pytest: `tests/test_workflows.py`; `scripts/check.py`: zizmor |
 | GitHub Actions up to date | Dependabot: a weekly pull request when there are updates |
 | Complete pull request title and description | CI: `scripts/check_pr.py`, except on Dependabot's |
 | Everything CI can't prove | The template's checklists, and both reviews |
@@ -84,6 +84,8 @@ message. Write them for someone reading `git log` in two years.
   default message set to "Pull request title and description".
 - **The `master` ruleset:** require "Hassfest", "Lint, type-check and test" and
   "PR description".
+- **A ruleset for all tags:** block updates and deletions, so a published version
+  can't change.
 
 ## Breaking changes
 
@@ -95,11 +97,18 @@ who is affected and what they must do, in both the pull request and changelog.
 
 1. Open a `release: x.y.z` pull request that sets the version in
    `manifest.json` and `pyproject.toml`, and renames `## Unreleased`
-   (or the beta's heading) in `CHANGELOG.md` to `## x.y.z`.
-2. Merge it, then publish a GitHub release tagged `x.y.z` from `master`, using
-   that changelog section as the notes.
+   (or the beta's heading) in `CHANGELOG.md` to `## x.y.z`. Merge it.
+2. Run the **Release** workflow on `master` from the Actions tab. To see the
+   version and notes first, run it with **Only show the version and notes**.
 3. Update through the Marketplace on a real system. Confirm the integration
    loads and the log is clean.
+
+The workflow tags the newest commit on `master` with the version in
+`manifest.json`, and publishes that changelog section as the notes. It stops if
+the version is already tagged, doesn't match the changelog, or there are changes
+under `## Unreleased`. If a run fails, start a new one instead of running it
+again. Don't create tags or releases by hand: the Marketplace goes by the tag
+and its pre-release setting, and doesn't warn you if they are wrong.
 
 ### Betas
 
@@ -108,11 +117,8 @@ the connection, lock state or commands. Other changes can go straight to a
 normal release.
 
 - Number them `x.y.zb1`, `x.y.zb2` and so on. Every beta needs its own number.
-  The tag must match `manifest.json`: the Marketplace goes by the tag, and
-  doesn't warn you if they differ.
-- Follow the steps above, and select **Set as a pre-release** on GitHub. If you
-  forget, everyone gets the beta. Leave it clear for the normal release, or
-  most people never get that one.
+- Follow the steps above. The workflow marks the version as a pre-release by
+  itself, so the Marketplace only offers it to people who ask for betas.
 - Use one changelog section for the whole version. While a beta is out, add new
   entries to that section and rename its heading for the next beta, and to
   `x.y.z` for the normal release.
