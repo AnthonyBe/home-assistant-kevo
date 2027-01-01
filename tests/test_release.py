@@ -116,7 +116,12 @@ def test_other_formats_are_refused(project: Path, version: str) -> None:
         ),
         ("# Changelog\n\n## {version}\n\n## 2.2.0\n\n- Old\n", "nothing about"),
         ("# Changelog\n\n## {version}\n\n### Fixed\n", "nothing about"),
-        ("# Changelog\n\n## {version}\n\n<!--\nTODO\n-->\n", "nothing about"),
+        (
+            "# Changelog\n\n## {version}\n\n### Fixed\n\n### Changed\n",
+            "nothing about",
+        ),
+        ("# Changelog\n\n## {version}\n\n<!--\nTODO\n-->\n", "has a comment"),
+        ("<!--\n```\n-->\n\n## {version}\n\n- New\n", "has a comment"),
         ("# Changelog\n\n## {version} - 2027-01-01\n\n- New\n", "2.3.0 - 2027-01-01"),
         ("# Changelog\n\n## Notes\n\n## {version}\n\n- New\n", "heading in"),
         ("# Changelog\n\n## 2.2.0\n\n- Old\n", "CHANGELOG.md 2.2.0"),

@@ -75,6 +75,8 @@ def sections(changelog: str) -> list[tuple[str, str]]:
 
 def release_notes(changelog: str, version: str) -> str:
     """Return the notes for the version, which must be the changelog's newest."""
+    if any("<!--" in line for line, is_code in mark_code(changelog) if not is_code):
+        raise ValueError("CHANGELOG.md has a comment, which could hide changes")
     versions = sections(changelog)
     if any(heading.lower().startswith("unreleased") for heading, _ in versions):
         raise ValueError("CHANGELOG.md still has changes under Unreleased")
@@ -83,8 +85,7 @@ def release_notes(changelog: str, version: str) -> str:
         raise ValueError(
             f"The newest heading in CHANGELOG.md is {newest}, not {version}"
         )
-    visible = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
-    if not re.search(r"^(?!#)\s*\S", visible, re.MULTILINE):
+    if all(line.startswith("#") for line in text.splitlines() if line.strip()):
         raise ValueError(f"CHANGELOG.md says nothing about {version}")
     notes = unwrap(text)
     if is_beta(version):
