@@ -116,6 +116,7 @@ def test_other_formats_are_refused(project: Path, version: str) -> None:
         ),
         ("# Changelog\n\n## {version}\n\n## 2.2.0\n\n- Old\n", "nothing about"),
         ("# Changelog\n\n## {version}\n\n### Fixed\n", "nothing about"),
+        ("# Changelog\n\n## {version}\n\n<!--\nTODO\n-->\n", "nothing about"),
         ("# Changelog\n\n## {version} - 2027-01-01\n\n- New\n", "2.3.0 - 2027-01-01"),
         ("# Changelog\n\n## Notes\n\n## {version}\n\n- New\n", "heading in"),
         ("# Changelog\n\n## 2.2.0\n\n- Old\n", "CHANGELOG.md 2.2.0"),
@@ -140,7 +141,10 @@ def test_incomplete_changelog_is_refused(
         "1) a\n2) b",
         "| a |\n| - |\n| b |",
         "[a]: https://a\n[b]: https://b",
-        "Title\n===",
+        "Title\n===\nNext",
+        "Title\n---\nNext",
+        "a\n\n___\nb",
+        "<!-- a -->\nb",
         "forced  \nbreak",
         "forced\\\nbreak",
         "<details>\n<summary>a</summary>",
@@ -225,3 +229,11 @@ def test_preview_does_not_publish() -> None:
 
     assert step["if"] == "${{ !inputs.preview }}"
     assert '--target "$GITHUB_SHA"' in step["run"]
+
+
+@pytest.mark.parametrize("fence", ["```", "~~~~"])
+def test_headings_in_code_are_not_versions(fence: str) -> None:
+    notes = f"- New\n\n{fence}md\n## Unreleased\n## 2.2.0\n{fence}\n\n- Last\n"
+    changelog = f"# Changelog\n\n## 2.3.0\n\n{notes}\n## 2.2.0\n\n- Old\n"
+
+    assert release.release_notes(changelog, "2.3.0") == notes
